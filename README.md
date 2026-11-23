@@ -20,7 +20,7 @@ The following figures were supplied in the project brief and are presented as pr
 2. **Story and mission selection:** a mysterious school scene with three choices that reveal different clues without blocking progress.
 3. **Victory and rewards:** actual session rewards and current wallet, alongside clearly labeled illustrative values from the brief.
 4. **Mathematics battle:** monster health, shuffled answer choices, timer where appropriate, streak, and shared coins.
-5. **Mode and difficulty selection:** BASA and MATH paths with Easy, Hard, and Ultra settings.
+5. **Mode and difficulty selection:** separate Grade 7–12 learning paths with BASA/BILANG modes and Easy, Medium, and Hard difficulties.
 6. **Leaderboard and group dashboard:** local sample rankings, Barkada progress, and a group-battle simulation clearly marked as offline demonstration data.
 
 ## Features
@@ -28,6 +28,7 @@ The following figures were supplied in the project brief and are presented as pr
 - **BASA Mode:** six original short stories across horror/mystery, hugot/emotional, and school-life themes. Stories remain available during questions. Correct answers damage the monster; every battle starts with three lives. Mistakes remove exactly one life, never coins.
 - **MATH Mode:** addition, subtraction, multiplication, division, fractions, decimals, mixed operations, and real-life word problems. Questions are generated locally, answer choices are unique and shuffled as complete objects, and a validation check runs before display.
 - **Difficulty:** Grade 7–8 Easy (no forced timer), Grade 9–10 Hard (60 seconds), and Grade 11–12 Ultra (50 seconds).
+- **Grade 7–12 curriculum:** separate grade environments, mode and difficulty selections, grade-specific topic menus, study reviewers, quiz questions, grade-separated progress, topic mastery, weak-topic recommendations, and configurable difficulty rewards.
 - **Shared rewards:** one local wallet across both modes; configurable reading, answer, quest, monster, achievement, and streak rewards. Story/quest/achievement rewards and stable BASA question rewards are protected against repeat claims. Newly generated MATH questions can earn their configured answer reward.
 - **Progress:** local profiles and guest play, resumable in-progress battles, dashboard, scores, accuracy, achievements, streaks, profile preferences, story history, and settings.
 - **Accessibility:** semantic page structure, keyboard-operable controls, visible focus states, responsive layouts, readable passages, reduced-motion support, and a larger-text option.
