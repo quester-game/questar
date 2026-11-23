@@ -469,13 +469,13 @@
 
   function setDifficulty(value) {
     const profile = currentProfile();
-    if (!profile || !["easy", "hard", "ultra"].includes(value)) return;
+    if (!profile || !["easy", "medium", "hard"].includes(value)) return;
     profile.profile.difficulty = value;
     save();
   }
 
   function difficultyName(value) {
-    return ({ easy: "Grade 7–8 · Easy", hard: "Grade 9–10 · Hard", ultra: "Grade 11–12 · Ultra" })[value] || "Grade 7–8 · Easy";
+    return ({ easy: "Easy", medium: "Medium", hard: "Hard" })[value] || "Easy";
   }
 
   function render() {
@@ -560,7 +560,7 @@
         <div class="field"><span class="field-help">Choose an avatar</span><div class="avatar-picker" role="group" aria-label="Choose an avatar">        ${AVATARS.map((avatar, index) => `<button class="avatar-option" type="button" data-action="avatar" data-avatar="${avatar}" aria-label="Avatar ${index + 1}" aria-pressed="${selectedAvatarForForm === avatar}">${avatar}</button>`).join("")}</div></div>
         <div class="field-grid">
           <div class="field"><label for="profile-grade">Grade level</label><select id="profile-grade" name="grade"><option>Grade 7</option><option>Grade 8</option><option>Grade 9</option><option>Grade 10</option><option>Grade 11</option><option>Grade 12</option></select></div>
-          <div class="field"><label for="profile-difficulty">Preferred challenge</label><select id="profile-difficulty" name="difficulty"><option value="easy">Grade 7–8 · Easy</option><option value="hard">Grade 9–10 · Hard</option><option value="ultra">Grade 11–12 · Ultra</option></select></div>
+          <div class="field"><label for="profile-difficulty">Preferred challenge</label><select id="profile-difficulty" name="difficulty"><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></div>
         </div>
         <p class="field-help">Use a nickname rather than sensitive personal information. This is not a secure account.</p>
         <div class="actions"><button class="btn btn-quiet" type="button" data-action="entry">Back</button><button class="btn btn-primary" type="submit">Create profile</button></div>
@@ -1161,9 +1161,9 @@
         <button class="card tile" type="button" data-action="choose-mode" data-mode="math"><span class="card-icon">🔢</span><h2>MATH Mode</h2><p>Practice eight math categories, explain your thinking, build a streak, and earn shared coins.</p><span class="badge" style="margin-top:16px">Practice · Battles · Streaks</span></button>
       </div>
       <section class="panel panel-pad" style="margin-top:18px"><h2 class="serif">Difficulty paths</h2><div class="grid grid-three">
-        <div><h3>Grade 7–8 · Easy</h3><p class="muted small">Gentler questions and supportive Taglish prompts. No forced timer.</p></div>
-        <div><h3>Grade 9–10 · Hard</h3><p class="muted small">More challenging questions with a 60-second timer per question.</p></div>
-        <div><h3>Grade 11–12 · Ultra</h3><p class="muted small">Complex but answerable challenges with a 50-second timer per question.</p></div>
+        <div><h3>Easy</h3><p class="muted small">Basic concepts, clear prompts, visual hints, and no forced timer.</p></div>
+        <div><h3>Medium</h3><p class="muted small">Moderate reasoning and multi-step questions with less guidance.</p></div>
+        <div><h3>Hard</h3><p class="muted small">Advanced questions, deeper reasoning, and minimal hints.</p></div>
       </div></section>
       <div class="actions"><button class="btn btn-quiet" type="button" data-action="menu">Back to menu</button></div>
     </section>`;
@@ -1173,12 +1173,12 @@
     const mode = pendingMode || "basa";
     return `<section class="screen panel panel-pad">
       <div class="eyebrow">${mode === "basa" ? "BASA Mode" : "MATH Mode"}</div><h1 class="serif">Set Your Challenge</h1>
-      <p class="muted">You can change this anytime. Easy mode has no forced timer; Hard uses 60 seconds; Ultra uses 50 seconds per question.</p>
+      <p class="muted">You can change this anytime. Easy uses basic prompts, Medium adds reasoning, and Hard uses advanced multi-step challenges.</p>
       <div class="grid grid-three">
         ${[
-          ["easy", "Grade 7–8 · Easy", "Clear prompts, simpler vocabulary, visual hints, and Taglish support where useful."],
-          ["hard", "Grade 9–10 · Hard", "More challenging questions, full English, and a 60-second challenge timer."],
-          ["ultra", "Grade 11–12 · Ultra", "Complex English, harder but answerable questions, and a 50-second timer."]
+          ["easy", "Easy", "Basic concepts, clear prompts, visual hints, and guided support."],
+          ["medium", "Medium", "Moderate-length questions, analysis, and multi-step application."],
+          ["hard", "Hard", "Advanced grade-level questions, complex reasoning, and minimal hints."]
         ].map(([id, label, description]) => `<button class="card tile" type="button" data-action="set-difficulty" data-value="${id}" data-mode="${mode}"><h2>${label}</h2><p>${description}</p>${currentProfile().profile.difficulty === id ? `<span class="badge" style="margin-top:14px">Current choice</span>` : ""}</button>`).join("")}
       </div>
       <div class="actions"><button class="btn btn-quiet" type="button" data-action="mode-select">Back</button></div>
@@ -1400,7 +1400,7 @@
       <form id="profile-preferences-form" class="panel panel-pad" style="margin-top:18px">
         <h2 class="serif">Update preferences</h2><div class="field-grid">
           <div class="field"><label for="edit-grade">Grade level</label><select id="edit-grade" name="grade">${Array.from({ length: 6 }, (_, index) => `Grade ${index + 7}`).map((grade) => `<option ${p.profile.grade === grade ? "selected" : ""}>${grade}</option>`).join("")}</select></div>
-          <div class="field"><label for="edit-difficulty">Difficulty</label><select id="edit-difficulty" name="difficulty"><option value="easy" ${p.profile.difficulty === "easy" ? "selected" : ""}>Grade 7–8 · Easy</option><option value="hard" ${p.profile.difficulty === "hard" ? "selected" : ""}>Grade 9–10 · Hard</option><option value="ultra" ${p.profile.difficulty === "ultra" ? "selected" : ""}>Grade 11–12 · Ultra</option></select></div>
+          <div class="field"><label for="edit-difficulty">Difficulty</label><select id="edit-difficulty" name="difficulty"><option value="easy" ${p.profile.difficulty === "easy" ? "selected" : ""}>Easy</option><option value="medium" ${p.profile.difficulty === "medium" ? "selected" : ""}>Medium</option><option value="hard" ${p.profile.difficulty === "hard" ? "selected" : ""}>Hard</option></select></div>
         </div><div class="actions"><button class="btn btn-primary" type="submit">Save preferences</button></div>
       </form>
       <p class="small muted" style="margin-top:14px">Local profiles are stored in this browser. They are not verified accounts and do not sync across browsers or devices.</p>
@@ -1568,7 +1568,7 @@
   }
 
   function timerForDifficulty(difficulty) {
-    return difficulty === "hard" ? 60 : difficulty === "ultra" ? 50 : 0;
+    return difficulty === "hard" ? 60 : difficulty === "medium" ? 60 : 0;
   }
 
   function startTimer() {
@@ -1856,7 +1856,7 @@
 
   function generateMathQuestion(category, index) {
     const difficulty = currentProfile().profile.difficulty;
-    const scale = difficulty === "easy" ? 10 : difficulty === "hard" ? 30 : 80;
+    const scale = difficulty === "easy" ? 10 : difficulty === "medium" ? 30 : 80;
     const id = `math-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${index}`;
     let prompt;
     let answer;
@@ -1870,7 +1870,7 @@
       const a = rand(scale, scale * 2), b = rand(1, a);
       prompt = `${a} − ${b} = ?`; answer = a - b; display = String(answer); distractors = [answer + 2, Math.max(0, answer - 3), answer + 10]; explanation = `${a} − ${b} = ${answer}.`;
     } else if (category === "Multiplication") {
-      const max = difficulty === "easy" ? 12 : difficulty === "hard" ? 25 : 50;
+      const max = difficulty === "easy" ? 12 : difficulty === "medium" ? 25 : 50;
       const a = rand(2, max), b = rand(2, difficulty === "easy" ? 12 : 20);
       prompt = `${a} × ${b} = ?`; answer = a * b; display = String(answer); distractors = [answer + a, answer - b, a + b]; explanation = `${a} × ${b} = ${answer}.`;
     } else if (category === "Division") {
