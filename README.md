@@ -1,8 +1,8 @@
 # QUESTAR — Learning Adventure
 
-QUESTAR is a self-contained, fantasy-themed educational web app for reading comprehension and mathematics. It combines original short stories, monster battles, supportive feedback, configurable rewards, achievements, and a shared local coin wallet in one application.
+QUESTAR is a fantasy-themed educational web app for reading comprehension and mathematics. It combines original short stories, monster battles, supportive feedback, configurable rewards, achievements, and a shared local coin wallet. Guest gameplay is static and offline-friendly; optional Supabase accounts and the restricted admin console require an online deployment and project configuration.
 
-The project is a static website made with HTML, CSS, and vanilla JavaScript. Core gameplay has no backend, package installation, external API, externally hosted image, or required internet connection. It is suitable for local play and GitHub Pages.
+The project is a static website made with HTML, CSS, and vanilla JavaScript. Core gameplay has no required backend, package installation, externally hosted image, or internet connection. The optional account and admin features use Supabase Auth/Postgres and the Supabase JavaScript client loaded from a CDN.
 
 ## Educational purpose
 
@@ -20,7 +20,7 @@ The following figures were supplied in the project brief and are presented as pr
 2. **Story and mission selection:** a mysterious school scene with three choices that reveal different clues without blocking progress.
 3. **Victory and rewards:** actual session rewards and current wallet, alongside clearly labeled illustrative values from the brief.
 4. **Mathematics battle:** monster health, shuffled answer choices, timer where appropriate, streak, and shared coins.
-5. **Mode and difficulty selection:** BASA and MATH paths with Easy, Hard, and Ultra settings.
+5. **Mode and difficulty selection:** separate Grade 7–12 learning paths with BASA/BILANG modes and Easy, Medium, and Hard difficulties.
 6. **Leaderboard and group dashboard:** local sample rankings, Barkada progress, and a group-battle simulation clearly marked as offline demonstration data.
 
 ## Features
@@ -28,11 +28,10 @@ The following figures were supplied in the project brief and are presented as pr
 - **BASA Mode:** six original short stories across horror/mystery, hugot/emotional, and school-life themes. Stories remain available during questions. Correct answers damage the monster; every battle starts with three lives. Mistakes remove exactly one life, never coins.
 - **MATH Mode:** addition, subtraction, multiplication, division, fractions, decimals, mixed operations, and real-life word problems. Questions are generated locally, answer choices are unique and shuffled as complete objects, and a validation check runs before display.
 - **Difficulty:** Grade 7–8 Easy (no forced timer), Grade 9–10 Hard (60 seconds), and Grade 11–12 Ultra (50 seconds).
+- **Grade 7–12 curriculum:** separate grade environments, mode and difficulty selections, grade-specific topic menus, study reviewers, quiz questions, grade-separated progress, topic mastery, weak-topic recommendations, and configurable difficulty rewards.
 - **Shared rewards:** one local wallet across both modes; configurable reading, answer, quest, monster, achievement, and streak rewards. Story/quest/achievement rewards and stable BASA question rewards are protected against repeat claims. Newly generated MATH questions can earn their configured answer reward.
 - **Progress:** local profiles and guest play, resumable in-progress battles, dashboard, scores, accuracy, achievements, streaks, profile preferences, story history, and settings.
-- **Answer feedback:** original Web Audio chimes and coin jingles, correct-answer glow and confetti, randomized streak celebrations at 2/3/5/10, and gentle wrong-answer feedback. Celebratory streaks are shared across BASA and MATH; wrong answers reset them.
-- **Grade learning paths:** grade-specific Grade 7–12 BASA and BILANG modules, Easy/Medium/Hard reviewers and quizzes, Grade 12 Chemistry and Physics paths, saved quiz resumes, score/XP/coin rewards, topic accuracy, mastery, and performance-based recommendations.
-- **Accessibility and effects settings:** sound effects and volume, celebrations, confetti, screen glow, animations, reduced motion, and larger text are configurable per local profile. System reduced-motion preferences are respected.
+- **Accessibility:** semantic page structure, keyboard-operable controls, visible focus states, responsive layouts, readable passages, reduced-motion support, and a larger-text option.
 - **Narrative:** the blackboard, cabinet, and hallway choices each reveal a unique clue. All three keep the learning modes available.
 - **Offline group demo:** sample leaderboard players and a simulated group battle. No network request or real opponent is involved.
 
@@ -40,23 +39,25 @@ The following figures were supplied in the project brief and are presented as pr
 
 ```text
 questar-educational-game/
-├── index.html    # App shell and references the stylesheet and script
-├── style.css     # Responsive visual design and accessibility states
-├── learning-content.js # Grade-specific lesson and question catalog
-├── script.js     # Screens, game rules, questions, rewards, and local saving
-└── README.md     # Setup, usage, publishing, and prototype limitations
+├── index.html / style.css / script.js        # Offline-capable game
+├── account.html / account.js                 # Student Supabase Auth
+├── student-session.js                         # Session heartbeat and activity events
+├── admin.html / admin.css / admin.js          # Restricted admin console
+├── reset-password.html / reset-password.js    # Auth recovery flow
+├── supabase-config.js                         # Public project URL and anon key only
+├── supabase/migrations/                       # RLS schema and protected RPCs
+├── supabase/functions/                        # Server-side account management
+└── README.md                                  # Setup, privacy, and limitations
 ```
 
-`index.html` loads `learning-content.js` before `script.js` using ordered deferred scripts. The JavaScript renders the single-page application inside `#app-root`. Keep all five files together in the same folder and repository root.
+`index.html` links the game stylesheet and classic script and loads the optional student-session module. All static pages and their assets belong together in the repository root.
 
 ## Local setup
 
-1. Create a folder named `questar-educational-game`.
-2. Create these five files inside it: `index.html`, `style.css`, `learning-content.js`, `script.js`, and `README.md`.
-3. Put each corresponding source file's content in its own file. Do not paste the contents of one file into another.
-4. Save all four files, then open `index.html` in a current desktop or mobile browser.
-5. Choose **Create a local profile** or **Guest Login — No Internet**.
-6. Open **Choose a Learning Mode**, choose BASA or MATH, then select a difficulty.
+1. Keep the repository files in the same folder structure.
+2. Open `index.html` in a current desktop or mobile browser for offline guest play, or serve the folder over HTTP locally.
+3. Choose **Create a local profile** or **Guest Login — No Internet**.
+4. Open **Choose a Learning Mode**, choose BASA or MATH, then select a difficulty.
 
 No dependencies need to be installed. If a browser restricts local storage for a directly opened file, use a simple local development server instead. For example, with Python installed, open a terminal in the project folder and run:
 
@@ -64,7 +65,7 @@ No dependencies need to be installed. If a browser restricts local storage for a
 python -m http.server 8000
 ```
 
-Then open `http://localhost:8000`. Python is only needed for this optional local server, not by the website itself.
+Then open `http://localhost:8000`. Python is only needed for this optional local server, not by the game itself. Supabase sign-in requires a hosted HTTP(S) origin listed in the project's Auth redirect allowlist; a directly opened `file://` page cannot provide it.
 
 ### Troubleshooting
 
@@ -93,15 +94,7 @@ Then open `http://localhost:8000`. Python is only needed for this optional local
 
 ### Coins, rewards, and streaks
 
-The wallet is shared by BASA and MATH. Settings control coin values and the MATH streak threshold/bonus. Normal MATH answer rewards can be earned for newly generated questions. BASA answer rewards are protected by stable story-question IDs, while story completion, quest, monster, and achievement rewards are protected against repeat claims. Practice remains available after a reward has been claimed. Wrong answers reset the streak but never deduct coins.
-
-### Grade 7–12 learning paths
-
-Open **Grade Learning Paths** from the main menu, choose a grade, then select BASA or BILANG, a difficulty, and a topic. Every topic opens a reviewer with objectives, key terms, rules, a worked example, real-life context, common mistakes, and a recap before its quiz. Grade 12 BILANG separates Chemistry gas laws from Physics measurement and statistics. The existing game and the new reviewer use the same local profile and coin wallet.
-
-Grade progress is saved per local profile, grade, mode, topic, and difficulty. It includes reviewer completion, quiz attempts, answers, accuracy, XP, best streak, weak/strong topic indicators, and recommendations based on recorded results. Correct-answer and reviewer rewards are protected against repeat claims; incorrect answers award no coins and show the explanation. An interrupted learning quiz is saved and can be resumed.
-
-The educational catalog lives in `learning-content.js`; interaction and persistence remain in `script.js`. This original, curriculum-informed content follows the topic scope supplied for the feature; it has not been independently mapped to specific DepEd quarter competencies and is not represented as officially DepEd-aligned.
+The wallet is shared by BASA and MATH. Settings control coin values and the MATH streak threshold/bonus. Normal MATH answer rewards can be earned for newly generated questions. BASA answer rewards are protected by stable story-question IDs, while story completion, quest, monster, and achievement rewards are protected against repeat claims. Practice remains available after a reward has been claimed. Wrong BASA answers never deduct coins.
 
 ## Local profiles, guest play, and saved data
 
@@ -116,7 +109,7 @@ Beginner-friendly upload using the GitHub website:
 1. Sign in to GitHub and create a repository named `questar-educational-game`. Choose public or private visibility as appropriate.
 2. Open the repository and select **Add file → Create new file**.
 3. Name the file `index.html`, paste only the HTML source, and commit it.
-4. Repeat for `style.css`, `learning-content.js`, `script.js`, and `README.md`, pasting each file's own source.
+4. Repeat for `style.css`, `script.js`, and `README.md`, pasting each file's own source.
 5. Confirm all four exact filenames appear together at the repository root. The CSS and JavaScript paths in the HTML are relative, so avoid placing them in different folders unless you also update those links.
 6. Open `index.html` in the repository to confirm its source is present.
 
@@ -146,12 +139,52 @@ No separate automated test framework is included. In-browser smoke checks were r
 - [x] Desktop/tablet/mobile viewport checks reported no horizontal overflow.
 - [ ] Keyboard-only pass, manual visual review, and browser-console review.
 
+## Supabase accounts and secure admin console
+
+The static game remains playable offline with browser-local profiles. For real accounts and monitoring, this repository now includes a separate Supabase-backed account flow and restricted admin console:
+
+- `account.html` creates or signs into email/password student accounts. It never accepts a role field; all new accounts are students.
+- `admin.html` is not linked from the student navigation. Visiting it directly does not grant access: the database checks the administrator grant on every privileged RPC, and non-admin users are signed out and redirected.
+- `supabase/migrations/20261107000100_admin_monitoring.sql` defines protected profiles, explicit administrator grants, expiring heartbeat sessions, activity events, audit logs, RLS, and admin-only RPCs.
+- `supabase/functions/admin-account-action/` performs password reset, account deletion, and Auth bans server-side. The service-role key is only available to the Edge Function and must never be copied into browser files.
+- Authenticated students' game sessions send activity events to the database. Session presence expires after two minutes without a heartbeat and is not inferred from past logins.
+
+### Configure a Supabase project
+
+1. Create a Supabase project and enable email/password authentication. Configure email confirmation, a strong password policy, and Auth rate limits appropriate for students.
+2. In Authentication → URL Configuration, set the site URL and allow the deployed URLs for `account.html`, `reset-password.html`, and the account confirmation callback.
+3. Apply the migration using the Supabase CLI (`supabase link --project-ref YOUR_PROJECT_REF`, then `supabase db push`) or run the migration SQL in the Supabase SQL Editor.
+4. Copy only the project URL and **public anon/publishable key** into `supabase-config.js`. This key is designed for browser use; database access remains restricted by RLS. Never place a service-role key, database password, or private API key in this file.
+5. Register your first account at `account.html`, confirm its email, then grant it administrator status from the trusted Supabase SQL Editor. Replace the email with the exact verified account email:
+
+   ```sql
+   insert into public.admin_users (user_id)
+   select id from auth.users where lower(email) = lower('admin@example.org')
+   on conflict (user_id) do nothing;
+   ```
+
+   Only a trusted project owner should run this bootstrap query. Adding or removing admins is deliberately not available to students or through the dashboard. Additional admin grants should be reviewed and performed through the protected database console.
+6. Deploy `supabase/functions/admin-account-action/` with JWT verification enabled. Set the Edge Function secrets `ADMIN_ALLOWED_ORIGINS` (comma-separated exact trusted site origins, such as `https://example.org`) and `APP_SITE_URL` (the site origin). Supabase supplies its project URL and keys to Edge Functions; verify the service-role secret exists only in the Edge Function environment.
+7. Open `admin.html`, sign in with the granted account, and verify a regular student account is redirected without returning admin data. Test suspension, reactivation, password-reset email, and deletion only with test accounts.
+
+The migration deliberately grants no browser access to the administrator-grant, session, activity, or audit tables. Use only the protected RPCs and Edge Function. Password reset uses Supabase's configured email provider and the `reset-password.html` recovery page.
+
+### Monitoring scope and data integrity
+
+- Online status means an authenticated account has an unexpired heartbeat session (two-minute expiry); the student app refreshes it every 30 seconds. Closing a tab may take up to two minutes to show offline.
+- Supabase account details, email, account status, admin role, and auth sign-in time come from the database/Auth provider. The console never displays passwords, hashes, or tokens.
+- Learning events are recorded against the currently signed-in Supabase account, but the existing game still keeps its wallet, answers, and local profiles in `localStorage`. Learning events, scores, coins, and level reports are therefore **client-reported monitoring data**, not tamper-proof grades or authoritative balances. A production grading/rewards system must move scoring and rewards to server-validated game APIs before using these figures for decisions.
+- Local profiles created before Supabase setup are not automatically migrated or linked to an email account. A student must create/sign into a Supabase account to have future authenticated session and game activity events associated with it.
+- Failed sign-in attempts and suspicious Auth events remain in Supabase Auth's security logs; the app dashboard does not claim to expose those provider logs. Review them in the Supabase project console.
+- Admin role grants are provisioned by a trusted project owner. Student-controlled metadata cannot grant administrator access. Admin account status changes, profile edits, resets, deletions, and role grants have protected audit records.
+- Supabase is an internet service, so these account and admin features require a network connection. Guest gameplay remains local and offline.
+
 ## Known limitations and production requirements
 
 - Guest mode and core gameplay work offline, but browser storage is not a backup and may be cleared.
 - Local profiles are prototypes, not secure accounts. Do not store passwords in `localStorage`.
-- There is no real login, identity verification, account recovery, cross-device synchronization, live leaderboard, shared classroom data, tutor connection, or online multiplayer.
+- Local browser profiles are not authenticated accounts and do not provide identity verification, password recovery, or cross-device synchronization. Supabase email/password auth is available only after project setup above.
 - The leaderboard and group battle use sample records and a local simulation only.
 - Local JavaScript checks improve prototype behavior but can be modified by a user; they are not production security. A competitive or shared release must validate scores, question submissions, reward claims, and balances server-side.
-- Production authentication requires an appropriate authentication service or backend. Any student data collection or sharing must be minimized and designed with appropriate privacy protections.
-- No internet-hosted image, font, API, or service is required for core gameplay.
+- Student data collection and retention must be reviewed for applicable school, guardian-consent, and privacy requirements before deployment.
+- Core guest gameplay needs no internet service; configured Supabase accounts and administrator monitoring do.

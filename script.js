@@ -10,15 +10,21 @@
     streakBonus: 10,
     animations: true,
     reducedMotion: false,
-    celebrationEffects: true,
-    confetti: true,
-    screenEffects: true,
     largeText: false,
     soundEffects: true,
     backgroundMusic: true,
-    masterVolume: 0.55,
-    effectsVolume: 0.7,
-    musicVolume: 0.25
+    audioMuted: false,
+    masterVolume: 0.65,
+    effectsVolume: 0.75,
+    musicVolume: 0.3
+  };
+  const AUDIO_TRACKS = {
+    menu: { tempo: 1900, notes: [196, 220, 174.61, 164.81], intervals: [1, 1.25, 1.5], melody: [392, 349.23, 293.66, 329.63] },
+    exploration: { tempo: 2300, notes: [220, 261.63, 196, 174.61], intervals: [1, 1.5, 2], melody: [440, 392, 329.63, 349.23] },
+    quiz: { tempo: 2500, notes: [220, 196, 246.94, 174.61], intervals: [1, 1.25, 1.5], melody: [392, 329.63, 349.23, 293.66] },
+    battle: { tempo: 680, notes: [110, 123.47, 98, 130.81], intervals: [1, 1.5, 2], melody: [220, 246.94, 196, 261.63] },
+    victory: { tempo: 900, notes: [261.63, 293.66, 329.63, 392], intervals: [1, 1.25, 1.5], melody: [523.25, 587.33, 659.25, 783.99] },
+    defeat: { tempo: 2400, notes: [164.81, 146.83, 138.59, 130.81], intervals: [1, 1.2, 1.5], melody: [329.63, 293.66, 261.63, 246.94] }
   };
   const STORIES = [
     {
@@ -103,197 +109,31 @@
 
   const root = document.getElementById("app-root");
   const topbarPlayer = document.getElementById("topbar-player");
+  const soundToggle = document.querySelector(".sound-toggle");
   const state = loadDatabase();
   let game = null;
   let activeTimer = null;
   let toastTimer = null;
   let groupResult = "";
   let questChoice = "";
+  let pendingMode = "basa";
+  let selectedCurriculumTopic = "";
+  let learningSession = null;
   let toastNode;
   let audioContext = null;
   let masterGain = null;
   let effectsGain = null;
   let musicGain = null;
+  let musicTrackGain = null;
   let musicTimer = null;
-  let musicScene = "";
-  let musicStep = 0;
-  let audioUnavailable = false;
-  let confettiTimer = null;
-  let screenPulseTimer = null;
-  let answerSubmissionInProgress = false;
-  let deferredAnswerCoinReward = 0;
-  let queuedCoinSoundAmount = 0;
-  let answerCoinSoundTimer = null;
-  let lastCelebrationMessage = "";
-  const soundCooldowns = new Map();
-
-  const MUSIC_PATTERNS = {
-    menu: [196, 294, 392, 294],
-    explore: [261.63, 329.63, 392, 329.63],
-    quiz: [220, 329.63, 293.66, 329.63],
-    battle: [196, 246.94, 293.66, 369.99],
-    victory: [392, 493.88, 587.33, 783.99],
-    defeat: [220, 196, 164.81, 196]
-  };
-
-  function initializeAudio() {
-    if (audioContext || audioUnavailable) return Boolean(audioContext);
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) {
-      audioUnavailable = true;
-      return false;
-    }
-    try {
-      audioContext = new AudioContextClass();
-      masterGain = audioContext.createGain();
-      effectsGain = audioContext.createGain();
-      musicGain = audioContext.createGain();
-      effectsGain.connect(masterGain);
-      musicGain.connect(masterGain);
-      masterGain.connect(audioContext.destination);
-      applyAudioLevels();
-      return true;
-    } catch (error) {
-      audioUnavailable = true;
-      console.warn("QUESTAR audio is unavailable in this browser.", error);
-      return false;
-    }
-  }
-
-  function applyAudioLevels() {
-    if (!audioContext || !masterGain || !effectsGain || !musicGain) return;
-    const settings = currentProfile()?.settings || DEFAULT_SETTINGS;
-    const now = audioContext.currentTime;
-    masterGain.gain.setTargetAtTime(settings.masterVolume, now, .04);
-    effectsGain.gain.setTargetAtTime(settings.soundEffects ? settings.effectsVolume : 0, now, .04);
-    musicGain.gain.setTargetAtTime(settings.backgroundMusic ? settings.musicVolume : 0, now, .08);
-    if (settings.backgroundMusic) startMusicLoop();
-    else stopMusicLoop(false);
-  }
-
-  function unlockAudio() {
-    if (!initializeAudio()) return;
-    const ready = () => {
-      applyAudioLevels();
-      setMusicScene(screen);
-    };
-    if (audioContext.state === "suspended") audioContext.resume().then(ready).catch(() => {});
-    else ready();
-  }
-
-  function scheduleTone(frequency, delay, duration, volume, wave = "sine", bus = effectsGain, endFrequency = frequency) {
-    if (!audioContext || !bus) return;
-    const start = audioContext.currentTime + delay;
-    const oscillator = audioContext.createOscillator();
-    const envelope = audioContext.createGain();
-    oscillator.type = wave;
-    oscillator.frequency.setValueAtTime(frequency, start);
-    if (endFrequency !== frequency) oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, endFrequency), start + duration);
-    envelope.gain.setValueAtTime(.0001, start);
-    envelope.gain.linearRampToValueAtTime(volume, start + Math.min(.025, duration / 3));
-    envelope.gain.exponentialRampToValueAtTime(.0001, start + duration);
-    oscillator.connect(envelope);
-    envelope.connect(bus);
-    oscillator.start(start);
-    oscillator.stop(start + duration + .02);
-  }
-
-  function playSound(name, amount = 0) {
-    if (!initializeAudio()) return;
-    const settings = currentProfile()?.settings || DEFAULT_SETTINGS;
-    if (!settings.soundEffects) return;
-    if (audioContext.state === "suspended") {
-      audioContext.resume().then(() => playSound(name, amount)).catch(() => {});
-      return;
-    }
-    if (audioContext.state !== "running") return;
-    const now = audioContext.currentTime;
-    if (now - (soundCooldowns.get(name) || 0) < .09) return;
-    soundCooldowns.set(name, now);
-    const sequence = {
-      select: [[660, 0, .055, .07, "sine"]],
-      confirm: [[440, 0, .1, .08, "triangle"], [660, .06, .12, .07, "sine"]],
-      correct: [[130.81, 0, .14, .09, "triangle", 98], [523.25, .035, .17, .1, "sine"], [659.25, .11, .19, .1, "triangle"], [783.99, .19, .26, .11, "sine"], [1046.5, .31, .23, .07, "sine"]],
-      combo: [[392, 0, .13, .08, "triangle"], [523.25, .075, .16, .1, "sine"], [783.99, .16, .24, .1, "triangle"]],
-      epic: [[261.63, 0, .16, .08, "triangle"], [523.25, .09, .18, .1, "sine"], [659.25, .18, .2, .11, "triangle"], [987.77, .3, .32, .12, "sine"]],
-      legendary: [[196, 0, .16, .09, "triangle", 146.83], [523.25, .09, .18, .1, "sine"], [659.25, .18, .2, .1, "triangle"], [783.99, .29, .22, .12, "sine"], [1046.5, .4, .38, .13, "triangle"]],
-      incorrect: [[196, 0, .2, .08, "triangle", 138.59], [146.83, .06, .24, .07, "sine", 110]],
-      next: [[392, 0, .11, .065, "sine"], [523.25, .07, .14, .065, "triangle"]],
-      quest: [[392, 0, .21, .1, "triangle"], [523.25, .12, .23, .1, "sine"], [659.25, .24, .31, .11, "sine"]],
-      battle: [[110, 0, .22, .1, "triangle", 73.42], [220, .12, .18, .07, "sine"]],
-      victory: [[392, 0, .25, .12, "triangle"], [523.25, .1, .27, .13, "sine"], [659.25, .2, .3, .14, "triangle"], [783.99, .31, .48, .15, "sine"]],
-      defeat: [[220, 0, .3, .09, "triangle", 164.81], [164.81, .14, .4, .08, "sine", 110]],
-      achievement: [[523.25, 0, .16, .11, "sine"], [659.25, .1, .17, .11, "triangle"], [783.99, .2, .2, .12, "sine"], [1046.5, .31, .42, .13, "triangle"]]
-    }[name];
-    if (name === "coin") {
-      const notes = amount >= 20 ? [783.99, 987.77, 1174.66, 1567.98] : [987.77, 1318.51, 1567.98];
-      notes.forEach((note, index) => scheduleTone(note, index * .055, .23, .09, index % 2 ? "triangle" : "sine"));
-      return;
-    }
-    sequence?.forEach(([frequency, delay, duration, volume, wave, endFrequency]) =>
-      scheduleTone(frequency, delay, duration, volume, wave, effectsGain, endFrequency || frequency));
-  }
-
-  function stopMusicLoop(resetScene = true) {
-    if (musicTimer) window.clearTimeout(musicTimer);
-    musicTimer = null;
-    if (resetScene) musicScene = "";
-  }
-
-  function setMusicScene(nextScreen) {
-    if (!audioContext || audioContext.state !== "running") return;
-    const scene = nextScreen === "battle" ? "battle"
-      : nextScreen === "victory" || nextScreen === "completion" ? "victory"
-        : nextScreen === "defeat" ? "defeat"
-          : ["opening", "menu"].includes(nextScreen) ? "menu"
-            : ["quest", "story-read", "stories"].includes(nextScreen) ? "explore" : "quiz";
-    if (scene === musicScene) return;
-    stopMusicLoop();
-    musicScene = scene;
-    musicStep = 0;
-    applyAudioLevels();
-  }
-
-  function startMusicLoop() {
-    if (!audioContext || audioContext.state !== "running" || musicTimer) return;
-    const scene = musicScene || "menu";
-    const pattern = MUSIC_PATTERNS[scene] || MUSIC_PATTERNS.menu;
-    const note = pattern[musicStep % pattern.length];
-    scheduleTone(note, 0, .72, .035, "sine", musicGain);
-    scheduleTone(note * 1.5, .025, .64, .012, "triangle", musicGain);
-    musicStep += 1;
-    musicTimer = window.setTimeout(() => {
-      musicTimer = null;
-      startMusicLoop();
-    }, 780);
-  }
-
-  function readAudioSettings(form) {
-    const profile = currentProfile();
-    if (!profile) return;
-    const value = (name) => Number(form.elements.namedItem(name)?.value);
-    profile.settings.soundEffects = form.elements.namedItem("soundEffects").checked;
-    profile.settings.backgroundMusic = form.elements.namedItem("backgroundMusic").checked;
-    profile.settings.masterVolume = Math.min(1, Math.max(0, value("masterVolume") / 100));
-    profile.settings.effectsVolume = Math.min(1, Math.max(0, value("effectsVolume") / 100));
-    profile.settings.musicVolume = Math.min(1, Math.max(0, value("musicVolume") / 100));
-    applyAudioLevels();
-  }
+  let musicBeat = 0;
+  let activeMusicTrack = "";
+  const recentSounds = new Map();
 
   if (state.currentId && state.profiles[state.currentId]) {
     game = state.profiles[state.currentId].activeGame || null;
   }
-  let learningQuiz = currentProfile()?.learning?.activeQuiz || null;
-  let learningView = learningQuiz ? "quiz" : "grades";
-  let learningContext = {
-    grade: currentProfile()?.learning?.selectedGrade || 7,
-    mode: "basa",
-    subject: "",
-    difficulty: "easy",
-    topicId: ""
-  };
-  if (learningQuiz) updateLearningContextFromQuiz(learningQuiz);
-  let screen = game ? "battle" : learningQuiz ? "learning" : (currentProfile() ? "menu" : "opening");
+  let screen = game ? "battle" : (currentProfile() ? "menu" : "opening");
 
   function loadDatabase() {
     const defaults = { currentId: "", profiles: {} };
@@ -322,8 +162,19 @@
       ...fresh,
       ...saved,
       profile: { ...fresh.profile, ...saved.profile },
+      learning: saved.learning && typeof saved.learning === "object" ? saved.learning : {},
       coins: Number.isFinite(saved.coins) && saved.coins >= 0 ? Math.floor(saved.coins) : 0,
-      settings: { ...DEFAULT_SETTINGS, ...(saved.settings || {}), rewards: { ...DEFAULT_SETTINGS.rewards, ...((saved.settings || {}).rewards || {}) } },
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...(saved.settings || {}),
+        rewards: { ...DEFAULT_SETTINGS.rewards, ...((saved.settings || {}).rewards || {}) },
+        masterVolume: clampVolume(saved.settings?.masterVolume, DEFAULT_SETTINGS.masterVolume),
+        effectsVolume: clampVolume(saved.settings?.effectsVolume, DEFAULT_SETTINGS.effectsVolume),
+        musicVolume: clampVolume(saved.settings?.musicVolume, DEFAULT_SETTINGS.musicVolume),
+        soundEffects: typeof saved.settings?.soundEffects === "boolean" ? saved.settings.soundEffects : DEFAULT_SETTINGS.soundEffects,
+        backgroundMusic: typeof saved.settings?.backgroundMusic === "boolean" ? saved.settings.backgroundMusic : DEFAULT_SETTINGS.backgroundMusic,
+        audioMuted: typeof saved.settings?.audioMuted === "boolean" ? saved.settings.audioMuted : DEFAULT_SETTINGS.audioMuted
+      },
       completedStories: validArray(saved.completedStories),
       completedMath: validArray(saved.completedMath),
       completedQuests: validArray(saved.completedQuests),
@@ -331,7 +182,6 @@
       defeatedMonsters: validArray(saved.defeatedMonsters),
       achievements: validArray(saved.achievements),
       claimedRewards: validArray(saved.claimedRewards),
-      learning: normalizeLearning(saved.learning, saved.profile.grade),
       totalCorrect: nonNegativeInt(saved.totalCorrect),
       basaCorrect: nonNegativeInt(saved.basaCorrect),
       mathCorrect: nonNegativeInt(saved.mathCorrect),
@@ -352,38 +202,11 @@
     return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
   }
 
-  function normalizeLearning(saved, profileGrade) {
-    const gradeFromProfile = Number(String(profileGrade || "").match(/\d+/)?.[0]);
-    const selectedGrade = Number(saved?.selectedGrade);
-    const grade = [7, 8, 9, 10, 11, 12].includes(selectedGrade)
-      ? selectedGrade
-      : [7, 8, 9, 10, 11, 12].includes(gradeFromProfile) ? gradeFromProfile : 7;
-    return {
-      selectedGrade: grade,
-      xp: nonNegativeInt(saved?.xp),
-      reviewed: Array.isArray(saved?.reviewed) ? saved.reviewed.filter((item) => typeof item === "string") : [],
-      completedReviewers: Array.isArray(saved?.completedReviewers) ? saved.completedReviewers.filter((item) => typeof item === "string") : [],
-      progress: saved?.progress && typeof saved.progress === "object" && !Array.isArray(saved.progress) ? saved.progress : {},
-      activeQuiz: isValidLearningQuiz(saved?.activeQuiz) ? saved.activeQuiz : null,
-      lastResult: saved?.lastResult && typeof saved.lastResult === "object" ? saved.lastResult : null
-    };
-  }
-
-  function isValidLearningQuiz(value) {
-    return Boolean(value && [7, 8, 9, 10, 11, 12].includes(value.grade)
-      && ["basa", "bilang"].includes(value.mode)
-      && ["easy", "medium", "hard"].includes(value.difficulty)
-      && typeof value.topicId === "string"
-      && Array.isArray(value.questions) && value.questions.length > 0
-      && Number.isInteger(value.questionIndex) && value.questionIndex >= 0 && value.questionIndex < value.questions.length
-      && value.questions.every((item) => item && Array.isArray(item.choices) && item.choices.length === 4 && item.choices.some((choice) => choice.id === item.correctId)));
-  }
-
   function createProfileData(name, avatar, grade, difficulty) {
     return {
       profile: { name, avatar, grade, difficulty },
       coins: 0,
-      learning: normalizeLearning(null, grade),
+      learning: {},
       settings: structuredCloneSafe(DEFAULT_SETTINGS),
       completedStories: [],
       completedMath: [],
@@ -409,6 +232,185 @@
 
   function currentProfile() {
     return state.currentId ? state.profiles[state.currentId] : null;
+  }
+
+  function clampVolume(value, fallback) {
+    return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
+  }
+
+  function audioSettings() {
+    return currentProfile()?.settings || DEFAULT_SETTINGS;
+  }
+
+  function ensureAudio() {
+    if (audioContext) return true;
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return false;
+    audioContext = new AudioContextClass();
+    masterGain = audioContext.createGain();
+    effectsGain = audioContext.createGain();
+    musicGain = audioContext.createGain();
+    effectsGain.connect(masterGain);
+    musicGain.connect(masterGain);
+    masterGain.connect(audioContext.destination);
+    applyAudioVolumes();
+    return true;
+  }
+
+  function applyAudioVolumes() {
+    if (!audioContext) return;
+    const settings = audioSettings();
+    const now = audioContext.currentTime;
+    const ramp = (node, value) => {
+      node.gain.cancelScheduledValues(now);
+      node.gain.setValueAtTime(node.gain.value, now);
+      node.gain.linearRampToValueAtTime(value, now + 0.12);
+    };
+    ramp(masterGain, settings.audioMuted ? 0 : settings.masterVolume);
+    ramp(effectsGain, settings.soundEffects ? settings.effectsVolume : 0);
+    ramp(musicGain, settings.backgroundMusic ? settings.musicVolume : 0);
+  }
+
+  function unlockAudio() {
+    if (!ensureAudio()) return;
+    if (audioContext.state === "suspended") {
+      audioContext.resume()
+        .then(() => {
+          applyAudioVolumes();
+          syncMusic(screen);
+        })
+        .catch((error) => console.warn("QUESTAR audio could not start.", error));
+    }
+    applyAudioVolumes();
+    syncMusic(screen);
+  }
+
+  function playTone(frequency, duration, volume, waveform, destination, detune = 0) {
+    if (!audioContext || !destination) return;
+    const now = audioContext.currentTime;
+    const oscillator = audioContext.createOscillator();
+    const envelope = audioContext.createGain();
+    oscillator.type = waveform;
+    oscillator.frequency.setValueAtTime(frequency, now);
+    oscillator.detune.setValueAtTime(detune, now);
+    envelope.gain.setValueAtTime(0.0001, now);
+    envelope.gain.linearRampToValueAtTime(Math.max(0.0001, volume), now + Math.min(0.035, duration * 0.2));
+    envelope.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    oscillator.connect(envelope);
+    envelope.connect(destination);
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      envelope.disconnect();
+    };
+    oscillator.start(now);
+    oscillator.stop(now + duration + 0.02);
+  }
+
+  function playSfx(name, rewardAmount = 0) {
+    const settings = audioSettings();
+    if (settings.audioMuted || !settings.soundEffects || !ensureAudio()) return;
+    if (audioContext.state !== "running") {
+      audioContext.resume()
+        .then(() => playSfx(name, rewardAmount))
+        .catch((error) => console.warn("QUESTAR audio could not start.", error));
+      return;
+    }
+    const now = audioContext.currentTime;
+    if ((recentSounds.get(name) || 0) > now) return;
+    recentSounds.set(name, now + 0.09);
+    const notes = (frequencies, duration, waveform = "sine", volume = 0.16, gap = 0.075) => {
+      frequencies.forEach((frequency, index) => playTone(frequency, duration, volume, waveform, effectsGain, index % 2 ? 5 : -5));
+      if (frequencies.length > 1 && gap > 0) {
+        frequencies.slice(1).forEach((frequency, index) => {
+          window.setTimeout(() => playTone(frequency, duration, volume * 0.72, waveform, effectsGain, 3), (index + 1) * gap * 1000);
+        });
+      }
+    };
+    if (name === "select") playTone(680, 0.075, 0.1, "sine", effectsGain);
+    else if (name === "correct") notes([523.25, 659.25, 783.99], 0.32, "sine", 0.18, 0.085);
+    else if (name === "wrong") notes([220, 196], 0.42, "triangle", 0.14, 0.1);
+    else if (name === "next") notes([392, 523.25], 0.2, "sine", 0.12, 0.06);
+    else if (name === "quest") notes([392, 523.25, 659.25, 783.99], 0.42, "triangle", 0.13, 0.09);
+    else if (name === "coin") {
+      const pitch = rewardAmount >= 20 ? [659.25, 783.99, 987.77, 1174.66] : [783.99, 987.77];
+      notes(pitch, 0.24, "sine", rewardAmount >= 20 ? 0.16 : 0.11, 0.065);
+    } else if (name === "achievement") notes([523.25, 659.25, 783.99, 1046.5], 0.48, "triangle", 0.16, 0.1);
+    else if (name === "victory") notes([392, 493.88, 587.33, 783.99], 0.68, "triangle", 0.2, 0.12);
+    else if (name === "defeat") notes([293.66, 246.94, 196], 0.48, "triangle", 0.14, 0.12);
+    else if (name === "complete") notes([523.25, 659.25, 783.99], 0.48, "sine", 0.16, 0.12);
+  }
+
+  function musicTrackForScreen(nextScreen) {
+    if (nextScreen === "battle") return "battle";
+    if (nextScreen === "victory") return "victory";
+    if (nextScreen === "defeat") return "defeat";
+    if (["stories", "story-read", "quest", "categories", "difficulty", "completion"].includes(nextScreen)) return "exploration";
+    if (["mode-select"].includes(nextScreen)) return "quiz";
+    return "menu";
+  }
+
+  function stopMusicTrack() {
+    if (musicTimer) window.clearInterval(musicTimer);
+    musicTimer = null;
+    if (musicTrackGain && audioContext) {
+      const fadingTrack = musicTrackGain;
+      const now = audioContext.currentTime;
+      fadingTrack.gain.cancelScheduledValues(now);
+      fadingTrack.gain.setValueAtTime(fadingTrack.gain.value, now);
+      fadingTrack.gain.linearRampToValueAtTime(0.0001, now + 0.8);
+      window.setTimeout(() => fadingTrack.disconnect(), 900);
+    }
+    musicTrackGain = null;
+    activeMusicTrack = "";
+  }
+
+  function playMusicBeat(trackName) {
+    const track = AUDIO_TRACKS[trackName];
+    if (!track || !musicTrackGain) return;
+    const beat = musicBeat++;
+    const rootNote = track.notes[Math.floor(beat / 4) % track.notes.length];
+    const beatSeconds = track.tempo / 1000;
+    playTone(rootNote, Math.min(beatSeconds * 1.85, 3.2), trackName === "battle" ? 0.055 : 0.035, "triangle", musicTrackGain);
+    if (beat % 2 === 0) {
+      const interval = track.intervals[Math.floor(beat / 4) % track.intervals.length];
+      playTone(rootNote * interval, Math.min(beatSeconds * 1.7, 3.2), 0.025, "sine", musicTrackGain);
+      playTone(track.melody[beat % track.melody.length], trackName === "battle" ? 0.38 : 0.72, 0.024, "sine", musicTrackGain);
+    }
+    if (trackName === "battle" && beat % 4 === 0) {
+      const now = audioContext.currentTime;
+      const drum = audioContext.createOscillator();
+      const envelope = audioContext.createGain();
+      drum.type = "sine";
+      drum.frequency.setValueAtTime(105, now);
+      drum.frequency.exponentialRampToValueAtTime(42, now + 0.18);
+      envelope.gain.setValueAtTime(0.0001, now);
+      envelope.gain.linearRampToValueAtTime(0.075, now + 0.015);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+      drum.connect(envelope);
+      envelope.connect(musicTrackGain);
+      drum.onended = () => { drum.disconnect(); envelope.disconnect(); };
+      drum.start(now);
+      drum.stop(now + 0.22);
+    }
+  }
+
+  function syncMusic(nextScreen) {
+    if (!audioContext) return;
+    applyAudioVolumes();
+    const settings = audioSettings();
+    const targetTrack = !settings.audioMuted && settings.backgroundMusic ? musicTrackForScreen(nextScreen) : "";
+    if (targetTrack === activeMusicTrack) return;
+    stopMusicTrack();
+    if (!targetTrack || audioContext.state !== "running") return;
+    const track = AUDIO_TRACKS[targetTrack];
+    musicTrackGain = audioContext.createGain();
+    musicTrackGain.gain.setValueAtTime(0.0001, audioContext.currentTime);
+    musicTrackGain.gain.linearRampToValueAtTime(1, audioContext.currentTime + 0.8);
+    musicTrackGain.connect(musicGain);
+    activeMusicTrack = targetTrack;
+    musicBeat = 0;
+    playMusicBeat(targetTrack);
+    musicTimer = window.setInterval(() => playMusicBeat(targetTrack), track.tempo);
   }
 
   function save() {
@@ -438,6 +440,14 @@
       button.disabled = !profile;
       button.title = profile ? button.title : "Create or choose a local profile first";
     });
+    if (soundToggle) {
+      const effectsEnabled = profile ? !profile.settings.audioMuted : true;
+      soundToggle.disabled = !profile;
+      soundToggle.textContent = effectsEnabled ? "🔊" : "🔇";
+      soundToggle.setAttribute("aria-label", effectsEnabled ? "Mute all audio" : "Enable all audio");
+      soundToggle.title = profile ? (effectsEnabled ? "Mute all audio" : "Enable all audio") : "Choose a profile to manage sound";
+      soundToggle.setAttribute("aria-pressed", String(effectsEnabled));
+    }
   }
 
   function showToast(message) {
@@ -454,14 +464,8 @@
   }
 
   function go(nextScreen) {
-    const previousScreen = screen;
     clearTimer();
-    clearCelebrationEffects();
     screen = nextScreen;
-    if (previousScreen !== nextScreen) {
-      const screenSound = { quest: "quest", battle: "battle", victory: "victory", defeat: "defeat", completion: "quest" }[nextScreen];
-      if (screenSound) playSound(screenSound);
-    }
     render();
     root.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: currentProfile()?.settings.reducedMotion ? "auto" : "smooth" });
@@ -469,13 +473,13 @@
 
   function setDifficulty(value) {
     const profile = currentProfile();
-    if (!profile || !["easy", "medium", "hard"].includes(value)) return;
+    if (!profile || !["easy", "medium", "hard", "ultra"].includes(value)) return;
     profile.profile.difficulty = value;
     save();
   }
 
   function difficultyName(value) {
-    return ({ easy: "Easy", medium: "Medium", hard: "Hard" })[value] || "Easy";
+    return ({ easy: "Easy", medium: "Medium", hard: "Hard", ultra: "Hard · legacy" })[value] || "Easy";
   }
 
   function render() {
@@ -486,6 +490,13 @@
       entry: renderEntry,
       "create-profile": renderCreateProfile,
       menu: renderMenu,
+      "grade-select": renderGradeSelect,
+      "grade-dashboard": renderGradeDashboard,
+      "curriculum-mode": renderCurriculumMode,
+      "curriculum-topics": renderCurriculumTopics,
+      reviewer: renderReviewer,
+      "curriculum-quiz": renderCurriculumQuiz,
+      "curriculum-result": renderCurriculumResult,
       "mode-select": renderModeSelect,
       difficulty: renderDifficulty,
       stories: renderStories,
@@ -496,7 +507,6 @@
       victory: renderVictory,
       defeat: renderDefeat,
       completion: renderCompletion,
-      learning: renderLearningScreen,
       dashboard: renderDashboard,
       profile: renderProfile,
       achievements: renderAchievements,
@@ -508,8 +518,8 @@
     const settings = currentProfile()?.settings;
     document.documentElement.classList.toggle("no-animations", Boolean(settings && (!settings.animations || settings.reducedMotion)));
     root.innerHTML = renderer();
-    setMusicScene(screen);
     if (screen === "battle") startTimer();
+    syncMusic(screen);
   }
 
   function renderOpening() {
@@ -576,581 +586,309 @@
       ${game ? `<div class="notice warm row spread"><span>Your ${game.mode === "basa" ? "BASA" : "MATH"} battle is saved and ready to resume.</span><button class="btn btn-small btn-primary" type="button" data-action="resume-battle">Resume battle</button></div>` : ""}
       <div class="grid grid-two" style="margin-top:18px">
         <button class="card tile" type="button" data-action="quest"><span class="card-icon">🕯️</span><h3>Enter the Story Quest</h3><p>Make choices in the old school and uncover a clue before your challenge.</p></button>
-        <button class="card tile" type="button" data-action="learning-paths"><span class="card-icon">🎓</span><h3>Grade Learning Paths</h3><p>Study grade-specific BASA and BILANG lessons, quizzes, and progress for Grades 7–12.</p></button>
+        <button class="card tile" type="button" data-action="grade-select"><span class="card-icon">🎓</span><h3>Grade 7–12 Learning Paths</h3><p>Study curriculum-based BASA and BILANG topics for ${escapeHtml(p.profile.grade)}.</p><span class="badge" style="margin-top:14px">Selected: ${escapeHtml(p.profile.grade)}</span></button>
         <button class="card tile" type="button" data-action="mode-select"><span class="card-icon">🗺️</span><h3>Choose a Learning Mode</h3><p>Play a short reading adventure or a mathematics monster battle.</p></button>
         <button class="card tile" type="button" data-action="dashboard"><span class="card-icon">📜</span><h3>Progress Dashboard</h3><p>Review your learning journey, accuracy, scores, and streaks.</p></button>
         <button class="card tile" type="button" data-action="profile"><span class="card-icon">🧑‍🚀</span><h3>Adventurer Profile</h3><p>See your grade, shared wallet, and achievements.</p></button>
         <button class="card tile" type="button" data-action="achievements"><span class="card-icon">🏅</span><h3>Achievements</h3><p>Celebrate milestones earned through practice.</p></button>
         <button class="card tile" type="button" data-action="leaderboard"><span class="card-icon">🏆</span><h3>Leaderboard & Barkada</h3><p>Explore clearly labeled offline sample rankings and a local group challenge.</p></button>
       </div>
+      <section class="panel panel-pad menu-audio" data-audio-controls aria-labelledby="menu-audio-title">
+        <div class="row spread"><div><div class="eyebrow">Personalize your adventure</div><h2 id="menu-audio-title">Sound & Music</h2></div><button class="btn btn-small" type="button" data-action="toggle-sound" aria-label="${p.settings.audioMuted ? "Enable" : "Mute"} all audio">${p.settings.audioMuted ? "🔇 Muted" : "🔊 Sound on"}</button></div>
+        <div class="row audio-toggles">
+          <label class="check-line"><input type="checkbox" name="soundEffects" data-audio-preference ${p.settings.soundEffects ? "checked" : ""}> Sound effects</label>
+          <label class="check-line"><input type="checkbox" name="backgroundMusic" data-audio-preference ${p.settings.backgroundMusic ? "checked" : ""}> Background music</label>
+        </div>
+        <div class="field-grid audio-volume-grid">
+          ${volumeField("Master volume", "masterVolume", p.settings.masterVolume)}
+          ${volumeField("Effects volume", "effectsVolume", p.settings.effectsVolume)}
+          ${volumeField("Music volume", "musicVolume", p.settings.musicVolume)}
+        </div>
+      </section>
       <div class="actions"><button class="btn" type="button" data-action="settings">⚙ Settings</button><button class="btn btn-quiet" type="button" data-action="entry">Switch profile</button></div>
     </section>`;
   }
 
-  function learningCatalog() {
-    if (!window.QUESTAR_LEARNING) throw new Error("QUESTAR learning content did not load.");
-    return window.QUESTAR_LEARNING;
-  }
-
-  function learningData() {
-    return currentProfile().learning;
-  }
-
-  function learningProgressKey(grade, mode, difficulty, topicId) {
-    return `${grade}:${mode}:${difficulty}:${topicId}`;
-  }
-
-  function learningReviewKey(grade, mode, difficulty, topicId) {
-    return learningProgressKey(grade, mode, difficulty, topicId);
-  }
-
-  function getLearningTopic(grade = learningContext.grade, mode = learningContext.mode, topicId = learningContext.topicId) {
-    return learningCatalog().getTopic(grade, mode, topicId);
-  }
-
-  function learningTopicStats(grade, mode, topicId) {
-    const records = learningCatalog().difficulties.map((difficulty) =>
-      learningData().progress[learningProgressKey(grade, mode, difficulty, topicId)] || null);
-    const answers = records.reduce((sum, record) => sum + (record?.answers || 0), 0);
-    const correct = records.reduce((sum, record) => sum + (record?.correct || 0), 0);
-    const accuracy = answers ? Math.round(correct / answers * 100) : 0;
-    const mastered = records.every((record) => record?.completed && record.bestAccuracy >= 80);
-    return { records, answers, correct, accuracy, mastered };
-  }
-
-  function learningTopicStatus(grade, mode, topicId) {
-    const stats = learningTopicStats(grade, mode, topicId);
-    if (stats.mastered) return "Mastered";
-    if (stats.answers >= 3 && stats.accuracy < 60) return "Needs practice";
-    if (stats.answers) return "In progress";
-    return "Not started";
-  }
-
-  function learningRecommendation(grade) {
-    const topics = learningCatalog().catalog.filter((topic) => topic.grade === grade);
-    for (const topic of topics) {
-      const stats = learningTopicStats(grade, topic.mode, topic.id);
-      if (stats.answers >= 3 && stats.accuracy < 60) {
-        return { topic, difficulty: "easy", reason: "Recent accuracy suggests reviewing the basics first." };
-      }
-    }
-    for (const topic of topics) {
-      const stats = learningTopicStats(grade, topic.mode, topic.id);
-      if (!stats.answers) return { topic, difficulty: "easy", reason: "Start with a short lesson and guided practice." };
-      if (!stats.mastered && stats.accuracy >= 80) {
-        const nextDifficulty = stats.records.findIndex((record) => !record?.completed || record.bestAccuracy < 80);
-        const difficulty = learningCatalog().difficulties[Math.max(0, nextDifficulty)];
-        return { topic, difficulty, reason: "Your recent work is strong; try the next level of challenge." };
-      }
-    }
-    return { topic: topics[0], difficulty: "medium", reason: "Keep practicing a different skill to build a balanced grade profile." };
-  }
-
-  function learningGradeSummary(grade) {
-    const prefix = `${grade}:`;
-    const records = Object.entries(learningData().progress)
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([, record]) => record);
-    const answers = records.reduce((sum, record) => sum + (record.answers || 0), 0);
-    const correct = records.reduce((sum, record) => sum + (record.correct || 0), 0);
-    return {
-      answers,
-      correct,
-      accuracy: answers ? Math.round(correct / answers * 100) : 0,
-      quizzes: records.reduce((sum, record) => sum + (record.attempts || 0), 0),
-      completed: records.filter((record) => record.completed).length,
-      reviewers: learningData().completedReviewers.filter((key) => key.startsWith(prefix)).length
-    };
-  }
-
-  function renderLearningScreen() {
-    if (!currentProfile()) return renderEntry();
-    if (!learningCatalog()) return renderMenu();
-    if (learningView === "grades") return renderLearningGrades();
-    if (learningView === "dashboard") return renderLearningDashboard();
-    if (learningView === "progress") return renderLearningProgress();
-    if (learningView === "subjects") return renderLearningSubjects();
-    if (learningView === "difficulty") return renderLearningDifficulty();
-    if (learningView === "topics") return renderLearningTopics();
-    if (learningView === "lesson") return renderLearningLesson();
-    if (learningView === "quiz") return renderLearningQuiz();
-    if (learningView === "results") return renderLearningResults();
-    return renderLearningGrades();
-  }
-
-  function renderLearningGrades() {
-    const catalog = learningCatalog();
-    return `<section class="screen">
-      <div class="row spread"><div><div class="eyebrow">Choose your learning realm</div><h1 class="serif">Select Your Grade</h1></div><span class="badge">🪙 ${currentProfile().coins}</span></div>
-      <p class="muted">Each grade keeps its own BASA, BILANG, lesson, quiz, and mastery records.</p>
-      ${learningQuiz ? `<div class="notice warm row spread"><span>Grade ${learningQuiz.grade} ${learningQuiz.mode.toUpperCase()} quiz in progress.</span><button class="btn btn-small btn-primary" type="button" data-action="learning-resume-quiz">Resume quiz</button></div>` : ""}
-      <div class="grid grid-two learning-grade-grid">${catalog.grades.map((grade) => {
-        const summary = learningGradeSummary(grade);
-        const selected = learningData().selectedGrade === grade;
-        return `<button class="card tile learning-grade-card" type="button" data-action="learning-select-grade" data-grade="${grade}" aria-pressed="${selected}">
-          <span class="card-icon">📘</span><h2>Grade ${grade}</h2><p>${selected ? "Current learning grade" : "Separate saved learning path"}</p>
-          <span class="badge">${summary.accuracy}% accuracy · ${summary.quizzes} quizzes</span>
-        </button>`;
-      }).join("")}</div>
+  function renderGradeSelect() {
+    const p = currentProfile();
+    if (!window.QUESTAR_CURRICULUM) return `<section class="screen panel panel-pad"><h1>Learning system unavailable</h1><p class="muted">Reload the page to load the curriculum.</p></section>`;
+    return `<section class="screen"><div class="eyebrow">Individual learning paths</div><h1 class="serif">Choose Your Grade</h1>
+      <p class="muted">Each grade has its own reading and mathematics curriculum. Selecting a grade keeps that path active until you switch.</p>
+      <div class="grid grid-three">${window.QUESTAR_CURRICULUM.grades.map((grade) => `
+        <button class="card tile" type="button" data-action="select-grade" data-grade="${grade}">
+          <span class="card-icon">${grade === p.profile.grade ? "✨" : "🎒"}</span><h2>${grade}</h2>
+          <p>${window.QUESTAR_CURRICULUM.getTopics(grade, "basa").length} reading topics · ${window.QUESTAR_CURRICULUM.getTopics(grade, "bilang").length} mathematics topics</p>
+          ${grade === p.profile.grade ? `<span class="badge" style="margin-top:14px">Active grade</span>` : ""}
+        </button>`).join("")}</div>
       <div class="actions"><button class="btn btn-quiet" type="button" data-action="menu">Back to menu</button></div>
     </section>`;
   }
 
-  function renderLearningDashboard() {
-    const grade = learningData().selectedGrade;
-    const summary = learningGradeSummary(grade);
-    const topics = learningCatalog().catalog.filter((topic) => topic.grade === grade);
-    const recommendation = learningRecommendation(grade);
-    const strong = topics.filter((topic) => {
-      const stats = learningTopicStats(grade, topic.mode, topic.id);
-      return stats.answers >= 3 && stats.accuracy >= 80;
-    });
-    const weak = topics.filter((topic) => {
-      const stats = learningTopicStats(grade, topic.mode, topic.id);
-      return stats.answers >= 3 && stats.accuracy < 60;
-    });
-    return `<section class="screen">
-      <div class="row spread"><div><div class="eyebrow">Personal learning dashboard</div><h1 class="serif">Grade ${grade} Learning Path</h1></div><span class="badge">🪙 ${currentProfile().coins} · ✨ ${learningData().xp} XP</span></div>
-      <div class="stats-strip">
-        <div class="stat-card"><strong>${summary.accuracy}%</strong><span>Grade ${grade} accuracy</span></div>
-        <div class="stat-card"><strong>${summary.quizzes}</strong><span>Quiz attempts</span></div>
-        <div class="stat-card"><strong>${summary.completed}</strong><span>Topic difficulty levels completed</span></div>
+  function renderGradeDashboard() {
+    const p = currentProfile();
+    const grade = p.profile.grade;
+    const learning = learningRecord();
+    const recommended = recommendationFor(grade);
+    const completedTopics = Object.values(learning).filter((record) => record?.completed).length;
+    return `<section class="screen"><div class="row spread"><div><div class="eyebrow">Active learning environment</div><h1 class="serif">${grade}</h1></div><span class="badge">🪙 ${p.coins} coins</span></div>
+      <p class="muted">Choose a subject, difficulty, topic, and reviewer. Progress is kept separately for this grade.</p>
+      <div class="grid grid-two">
+        <button class="card tile" type="button" data-action="curriculum-mode" data-mode="basa"><span class="card-icon">📖</span><h2>BASA Mode</h2><p>Reading, literacy, and comprehension</p><span class="badge" style="margin-top:14px">${completedTopics} topics mastered</span></button>
+        <button class="card tile" type="button" data-action="curriculum-mode" data-mode="bilang"><span class="card-icon">🔢</span><h2>BILANG Mode</h2><p>Mathematics and numeracy${grade === "Grade 12" ? " · Chemistry and Physics" : ""}</p><span class="badge" style="margin-top:14px">${completedTopics} topics mastered</span></button>
       </div>
-      ${learningQuiz ? `<div class="notice warm row spread" style="margin-top:16px"><span>Your ${learningQuiz.difficulty} ${learningQuiz.mode.toUpperCase()} quiz is saved.</span><button class="btn btn-small btn-primary" type="button" data-action="learning-resume-quiz">Resume quiz</button></div>` : ""}
-      <div class="grid grid-two learning-mode-grid">
-        ${[
-          ["basa", "📖", "BASA Mode", "Reading, literacy, interpretation, and evidence."],
-          ["bilang", "🔢", "BILANG Mode", "Grade-specific mathematics, reasoning, and applications."]
-        ].map(([mode, icon, title, description]) => `<article class="card learning-mode-card">
-          <span class="card-icon">${icon}</span><h2>${title}</h2><p>${description}</p>
-          <div class="row learning-level-links">${learningCatalog().difficulties.map((difficulty) => `<button class="btn btn-small" type="button" data-action="learning-choose-mode-level" data-mode="${mode}" data-difficulty="${difficulty}">${learningCatalog().levelInfo[difficulty].label}</button>`).join("")}</div>
-          <button class="btn btn-primary" type="button" data-action="learning-pick-mode" data-mode="${mode}">Choose ${title} topics</button>
-        </article>`).join("")}
-      </div>
-      <section class="panel panel-pad learning-recommendation"><div class="eyebrow">Recommended next</div><h2>${escapeHtml(recommendation.topic.title)}</h2><p>${escapeHtml(recommendation.reason)} Recommended difficulty: <strong>${learningCatalog().levelInfo[recommendation.difficulty].label}</strong>.</p>
-        <button class="btn btn-primary" type="button" data-action="learning-open-recommendation" data-mode="${recommendation.topic.mode}" data-topic="${recommendation.topic.id}" data-subject="${escapeHtml(recommendation.topic.subject || "")}" data-difficulty="${recommendation.difficulty}">Review recommended lesson</button>
-      </section>
-      <section class="panel panel-pad" style="margin-top:16px"><h2 class="serif">Skill snapshot</h2><div class="grid grid-two">
-        <div><h3>Strong topics</h3>${strong.length ? strong.map((topic) => `<p class="small learning-skill-row"><span>${escapeHtml(topic.title)}</span><strong>${learningTopicStats(grade, topic.mode, topic.id).accuracy}%</strong></p>`).join("") : `<p class="muted small">Keep practicing to identify your strongest topics.</p>`}</div>
-        <div><h3>Topics to practice</h3>${weak.length ? weak.map((topic) => `<p class="small learning-skill-row"><span>${escapeHtml(topic.title)}</span><strong>${learningTopicStats(grade, topic.mode, topic.id).accuracy}%</strong></p>`).join("") : `<p class="muted small">No topic is currently flagged for extra practice.</p>`}</div>
-      </div></section>
-      <div class="actions"><button class="btn" type="button" data-action="learning-progress">View grade progress</button><button class="btn btn-quiet" type="button" data-action="learning-grades">Switch grade</button><button class="btn btn-quiet" type="button" data-action="menu">Main menu</button></div>
+      <section class="panel panel-pad" style="margin-top:18px"><div class="eyebrow">Recommended next step</div><h2>${escapeHtml(recommended.topic)}</h2><p class="muted">${escapeHtml(recommended.message)}</p><button class="btn btn-primary" type="button" data-action="curriculum-mode" data-mode="${recommended.mode}">Open recommendation</button></section>
+      <div class="actions"><button class="btn" type="button" data-action="grade-select">Switch grade</button><button class="btn btn-quiet" type="button" data-action="menu">Main menu</button></div>
     </section>`;
   }
 
-  function renderLearningProgress() {
-    const grade = learningData().selectedGrade;
-    const topics = learningCatalog().catalog.filter((topic) => topic.grade === grade);
-    return `<section class="screen"><div class="eyebrow">Saved separately for Grade ${grade}</div><h1 class="serif">Grade Progress</h1>
-      <p class="muted">Accuracy, topic status, reviewer completion, and quiz attempts are tracked independently for each mode and difficulty.</p>
-      <div class="grid learning-progress-grid">${topics.map((topic) => {
-        const stats = learningTopicStats(grade, topic.mode, topic.id);
-        const rows = learningCatalog().difficulties.map((difficulty) => {
-          const key = learningProgressKey(grade, topic.mode, difficulty, topic.id);
-          const record = learningData().progress[key];
-          return `<div class="learning-progress-level"><span>${learningCatalog().levelInfo[difficulty].label}</span><span>${record?.completed ? `${record.bestAccuracy || 0}% best` : "Not completed"}</span><span>${record?.attempts || 0} attempts</span><span>${learningData().completedReviewers.includes(key) ? "Reviewer ✓" : "Reviewer not completed"}</span></div>`;
-        }).join("");
-        return `<article class="card learning-progress-card"><div class="row spread"><h2>${escapeHtml(topic.title)}</h2><span class="badge">${topic.mode.toUpperCase()}${topic.subject ? ` · ${escapeHtml(topic.subject)}` : ""}</span></div>
-          <p>${learningTopicStatus(grade, topic.mode, topic.id)} · ${stats.answers ? `${stats.accuracy}% overall (${stats.correct}/${stats.answers})` : "No answers yet"}</p>${rows}</article>`;
+  function renderCurriculumMode() {
+    const p = currentProfile();
+    const mode = pendingMode;
+    return `<section class="screen"><div class="eyebrow">${p.profile.grade} · ${mode === "basa" ? "BASA" : "BILANG"}</div><h1 class="serif">Choose a Difficulty</h1>
+      <p class="muted">Each difficulty uses separate lesson depth and questions.</p>
+      <div class="grid grid-three">${Object.entries(window.QUESTAR_CURRICULUM.difficulties).map(([id, info]) => `
+        <button class="card tile" type="button" data-action="curriculum-difficulty" data-difficulty="${id}">
+          <h2>${info.label}</h2><p>${escapeHtml(info.guidance)}</p><span class="badge" style="margin-top:14px">Correct answer · ${info.reward} coins</span>
+        </button>`).join("")}</div>
+      <div class="actions"><button class="btn btn-quiet" type="button" data-action="grade-dashboard">Back</button></div>
+    </section>`;
+  }
+
+  function renderCurriculumTopics() {
+    const p = currentProfile();
+    const mode = pendingMode;
+    const difficulty = p.profile.curriculumDifficulty || "easy";
+    const topics = window.QUESTAR_CURRICULUM.getTopics(p.profile.grade, mode);
+    return `<section class="screen"><div class="eyebrow">${p.profile.grade} · ${mode === "basa" ? "BASA" : "BILANG"} · ${difficulty[0].toUpperCase() + difficulty.slice(1)}</div><h1 class="serif">Choose a Topic</h1>
+      ${mode === "bilang" && p.profile.grade === "Grade 12" ? `<p class="muted">Grade 12 BILANG is divided into Chemistry and Physics.</p>` : ""}
+      <div class="grid grid-two">${topics.map((topic) => {
+        const key = curriculumKey(mode, difficulty, topic);
+        const topicProgress = p.learning?.[p.profile.grade]?.[key] || { correct: 0, incorrect: 0, attempts: 0 };
+        const accuracy = topicProgress.correct + topicProgress.incorrect ? Math.round(topicProgress.correct / (topicProgress.correct + topicProgress.incorrect) * 100) : 0;
+        return `<button class="card tile" type="button" data-action="open-reviewer" data-topic="${escapeHtml(topic)}"><span class="row spread"><span class="card-icon">${mode === "basa" ? "📜" : topic.includes("Physics") ? "⚛️" : topic.includes("Chemistry") ? "🧪" : "🔢"}</span><span class="badge">${topicProgress.attempts ? `${accuracy}% accuracy` : "Not practiced"}</span></span><h2>${escapeHtml(topic)}</h2><p>${escapeHtml(window.QUESTAR_CURRICULUM.difficulties[difficulty].guidance)}</p></button>`;
       }).join("")}</div>
-      <div class="actions"><button class="btn btn-quiet" type="button" data-action="learning-dashboard">Back to grade dashboard</button></div>
+      <div class="actions"><button class="btn btn-quiet" type="button" data-action="curriculum-mode">Back to difficulty</button></div>
     </section>`;
   }
 
-  function renderLearningSubjects() {
-    const subjects = learningCatalog().getSubjects(learningContext.grade);
-    return `<section class="screen"><div class="eyebrow">Grade ${learningContext.grade} · BILANG Mode</div><h1 class="serif">Choose a Subject</h1>
-      <p class="muted">Grade 12 BILANG separates Chemistry and Physics into their own learning paths.</p>
-      <div class="grid grid-two">${subjects.map((subject) => `<button class="card tile" type="button" data-action="learning-select-subject" data-subject="${escapeHtml(subject)}"><span class="card-icon">${subject === "Chemistry" ? "🧪" : "⚛️"}</span><h2>${escapeHtml(subject)}</h2><p>${subject === "Chemistry" ? "Gas relationships, formulas, and unit conversions." : "Measurement, units, and experimental data."}</p></button>`).join("")}</div>
-      <div class="actions"><button class="btn btn-quiet" type="button" data-action="learning-dashboard">Back to Grade ${learningContext.grade}</button></div>
-    </section>`;
-  }
-
-  function renderLearningDifficulty() {
-    const modeName = learningContext.mode === "basa" ? "BASA" : "BILANG";
-    const descriptions = {
-      easy: "Introductory ideas, guided examples, direct questions, and useful hints.",
-      medium: "More connections, interpretation, and multi-step application.",
-      hard: "Grade-level mastery, deeper reasoning, unfamiliar applications, and minimal guidance."
-    };
-    return `<section class="screen"><div class="eyebrow">Grade ${learningContext.grade} · ${modeName}${learningContext.subject ? ` · ${escapeHtml(learningContext.subject)}` : ""}</div><h1 class="serif">Choose a Difficulty</h1>
-      <p class="muted">Difficulty changes the reviewer examples and the work required by the quiz.</p>
-      <div class="grid grid-three">${learningCatalog().difficulties.map((difficulty) => `<button class="card tile learning-level-card" type="button" data-action="learning-select-difficulty" data-difficulty="${difficulty}">
-        <span class="badge">${learningCatalog().levelInfo[difficulty].reward} coins per first-correct question</span><h2>${learningCatalog().levelInfo[difficulty].label} Mode</h2><p>${descriptions[difficulty]}</p><p class="small muted">${learningCatalog().levelInfo[difficulty].guide}</p>
-      </button>`).join("")}</div>
-      <div class="actions"><button class="btn btn-quiet" type="button" data-action="learning-dashboard">Back to Grade ${learningContext.grade}</button></div>
-    </section>`;
-  }
-
-  function renderLearningTopics() {
-    const topics = learningCatalog().getTopics(learningContext.grade, learningContext.mode, learningContext.subject);
-    const modeName = learningContext.mode === "basa" ? "BASA" : "BILANG";
-    if (!topics.length) return `<section class="screen"><h1 class="serif">No topics available</h1><p class="muted">Choose another learning path.</p><button class="btn btn-quiet" type="button" data-action="learning-dashboard">Back</button></section>`;
-    return `<section class="screen"><div class="eyebrow">Grade ${learningContext.grade} · ${modeName}${learningContext.subject ? ` · ${escapeHtml(learningContext.subject)}` : ""} · ${learningCatalog().levelInfo[learningContext.difficulty].label}</div><h1 class="serif">Choose a Topic</h1>
-      <p class="muted">Every quiz opens with a topic reviewer. Reviewers and quiz progress are saved for this grade, mode, topic, and difficulty.</p>
-      <div class="grid grid-two learning-topic-grid">${topics.map((topic) => {
-        const stats = learningTopicStats(learningContext.grade, topic.mode, topic.id);
-        const progressKey = learningProgressKey(learningContext.grade, topic.mode, learningContext.difficulty, topic.id);
-        const record = learningData().progress[progressKey];
-        const reviewed = learningData().completedReviewers.includes(progressKey);
-        return `<button class="card tile learning-topic-card" type="button" data-action="learning-open-topic" data-topic="${topic.id}">
-          <div class="row spread"><span class="card-icon">${topic.mode === "basa" ? "📖" : topic.subject === "Chemistry" ? "🧪" : topic.subject === "Physics" ? "⚛️" : "🔢"}</span><span class="badge">${learningTopicStatus(learningContext.grade, topic.mode, topic.id)}</span></div>
-          <h2>${escapeHtml(topic.title)}</h2>${topic.subject ? `<p class="small gold">${escapeHtml(topic.subject)}</p>` : ""}
-          <p>${escapeHtml(topic.skill || topic.lesson.intro)}</p>
-          <p class="small muted">${escapeHtml(topic.topicList.join(" · "))}</p>
-          <span class="badge">${reviewed ? "✓ Reviewer completed" : "Reviewer available"} · ${record?.attempts || 0} ${record?.attempts === 1 ? "quiz" : "quizzes"} · ${stats.answers ? `${stats.accuracy}% accuracy` : "Not attempted"}</span>
-        </button>`;
-      }).join("")}</div>
-      <div class="actions"><button class="btn btn-quiet" type="button" data-action="learning-back-difficulty">Back to difficulties</button><button class="btn btn-quiet" type="button" data-action="learning-dashboard">Grade dashboard</button></div>
-    </section>`;
-  }
-
-  function renderLearningLesson() {
-    const topic = getLearningTopic();
-    if (!topic) return `<section class="screen"><h1 class="serif">Lesson unavailable</h1><button class="btn btn-quiet" type="button" data-action="learning-topics">Back to topics</button></section>`;
-    const lesson = learningCatalog().getLesson(topic, learningContext.difficulty);
-    const key = learningReviewKey(learningContext.grade, learningContext.mode, learningContext.difficulty, topic.id);
-    const completed = learningData().completedReviewers.includes(key);
-    const passage = learningCatalog().getReadingPassage(topic, learningContext.difficulty);
-    return `<section class="screen learning-lesson">
-      <div class="eyebrow">Grade ${lesson.grade} · ${lesson.mode.toUpperCase()}${lesson.subject ? ` · ${escapeHtml(lesson.subject)}` : ""} · ${escapeHtml(lesson.difficulty)} reviewer</div>
-      <h1 class="serif">${escapeHtml(lesson.title)}</h1>
-      <p class="muted">Use this reviewer before beginning the topic quiz. ${escapeHtml(lesson.guidance)}</p>
-      ${passage ? `<section class="panel panel-pad learning-passage"><h2 class="serif">Reading Passage</h2><p class="story-text">${escapeHtml(passage)}</p><p class="small muted">As you read, underline the detail that best supports each conclusion.</p></section>` : ""}
-      <section class="panel panel-pad"><h2 class="serif">Learning objectives</h2><ul>${lesson.objectives.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
-        <h2 class="serif">Introduction</h2><p>${escapeHtml(lesson.introduction)}</p>
-        <h2 class="serif">Key ideas and rules</h2><p>${escapeHtml(lesson.explanation)}</p>
-        <h3>Key terms</h3><dl class="learning-terms">${lesson.keyTerms.map(([term, definition]) => `<div><dt>${escapeHtml(term)}</dt><dd>${escapeHtml(definition)}</dd></div>`).join("")}</dl>
-        <h3>Worked example</h3><p class="notice warm">${escapeHtml(lesson.example)}</p>
-        <h3>Real-life use</h3><p>${escapeHtml(lesson.realLife)}</p>
-        <h3>Common mistakes to avoid</h3><ul>${lesson.commonMistakes.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
-        <h3>Quick recap</h3><p>${escapeHtml(lesson.recap)}</p>
-        <details class="learning-hint"><summary>Study hint</summary><p>${escapeHtml(lesson.hint)}</p></details>
-      </section>
-      <section class="panel panel-pad learning-practice"><h2 class="serif">Try before the quiz</h2>${topic.mode === "basa"
-        ? `<p>In the passage, point to one detail that supports a conclusion. Ask whether it is directly stated or inferred.</p>`
-        : `<p>${escapeHtml(lesson.example)} Explain why the rule fits before calculating.</p>`}</section>
-      <div class="actions"><button class="btn btn-primary" type="button" data-action="learning-begin-quiz">Begin ${escapeHtml(lesson.difficulty)} quiz →</button>
-        <button class="btn" type="button" data-action="learning-mark-review">${completed ? "Reviewer completed ✓" : "Mark reviewer complete"}</button>
-        <button class="btn btn-quiet" type="button" data-action="learning-topics">Back to topics</button></div>
-    </section>`;
-  }
-
-  function renderLearningQuiz() {
-    const quiz = learningQuiz;
-    if (!quiz) return `<section class="screen"><h1 class="serif">No saved quiz</h1><button class="btn btn-primary" type="button" data-action="learning-dashboard">Return to dashboard</button></section>`;
-    const topic = learningCatalog().getTopic(quiz.grade, quiz.mode, quiz.topicId);
-    if (!topic) return `<section class="screen"><h1 class="serif">Quiz unavailable</h1><button class="btn btn-primary" type="button" data-action="learning-dashboard">Return to dashboard</button></section>`;
-    const question = quiz.questions[quiz.questionIndex];
-    const passage = learningCatalog().getReadingPassage(topic, quiz.difficulty);
-    return `<section class="screen learning-quiz">
-      <div class="row spread"><div><div class="eyebrow">Grade ${quiz.grade} · ${quiz.mode.toUpperCase()} · ${learningCatalog().levelInfo[quiz.difficulty].label}${topic.subject ? ` · ${escapeHtml(topic.subject)}` : ""}</div><h1 class="serif">${escapeHtml(topic.title)}</h1></div>
-        <span class="badge">Question ${quiz.questionIndex + 1} / ${quiz.questions.length}</span></div>
-      <div class="row learning-quiz-meta"><span class="badge">🪙 ${currentProfile().coins}</span><span class="badge">✨ ${learningData().xp} XP</span><span class="badge">🔥 Streak ${currentProfile().currentStreak}</span></div>
-      ${passage ? `<details class="panel panel-pad learning-passage"><summary class="gold">Reopen the reading passage</summary><p class="story-text">${escapeHtml(passage)}</p></details>` : ""}
-      <article class="panel panel-pad learning-question"><p class="small muted">${escapeHtml(question.skill || `Question ${quiz.questionIndex + 1}`)}</p><h2>${escapeHtml(question.prompt)}</h2>
-        <div class="choice-grid" role="group" aria-label="Answer choices">${question.choices.map((choice) => {
-          const stateClass = question.submitted && choice.id === question.correctId ? " correct"
-            : question.submitted && choice.id === question.selectedId && !question.wasCorrect ? " incorrect" : "";
-          return `<button class="choice-button${stateClass}" type="button" data-action="learning-select-answer" data-id="${escapeHtml(choice.id)}" aria-pressed="${question.selectedId === choice.id}" ${question.submitted ? "disabled" : ""}>${escapeHtml(choice.label)}</button>`;
-        }).join("")}</div>
-        ${question.submitted ? `<div class="feedback ${question.wasCorrect ? "notice" : "notice support"}" role="status"><strong>${question.wasCorrect ? "Correct!" : "Not quite!"}</strong> ${question.wasCorrect ? "Your reasoning is on track." : "Use the explanation to learn from this question."}</div><p class="learning-explanation">${escapeHtml(question.explanation)}</p>
-          <div class="actions"><button class="btn btn-primary" type="button" data-action="learning-next-question">${quiz.questionIndex === quiz.questions.length - 1 ? "See quiz results →" : "Next question →"}</button></div>` :
-          `<p class="small muted">${learningCatalog().levelInfo[quiz.difficulty].hint}</p><div class="actions"><button class="btn btn-primary" type="button" data-action="learning-submit-answer" ${question.selectedId ? "" : "disabled"}>Submit answer</button><button class="btn btn-quiet" type="button" data-action="learning-pause-quiz">Save & return to dashboard</button></div>`}
+  function renderReviewer() {
+    const p = currentProfile();
+    const difficulty = p.profile.curriculumDifficulty || "easy";
+    const reviewer = window.QUESTAR_CURRICULUM.getReviewer(p.profile.grade, pendingMode, difficulty, selectedCurriculumTopic);
+    if (!reviewer) return renderCurriculumTopics();
+    const practice = reviewer.practice;
+    const preview = practice.questions.slice(0, 2).map((question) => `<li>${escapeHtml(question.prompt)}</li>`).join("");
+    return `<section class="screen"><div class="row spread"><div><div class="eyebrow">${reviewer.grade} · ${reviewer.mode} · ${reviewer.difficulty}</div><h1 class="serif">${escapeHtml(reviewer.title)}</h1></div><span class="badge">${escapeHtml(reviewer.difficulty)}</span></div>
+      <article class="panel panel-pad">
+        <h2>Learning objectives</h2><p>${escapeHtml(reviewer.objective)}</p>
+        <h2>Introduction</h2><p>${escapeHtml(reviewer.introduction)}</p>
+        ${reviewer.passage ? `<h2>Example text</h2><p class="story-text">${escapeHtml(reviewer.passage)}</p>` : ""}
+        <h2>Key explanation</h2><p>${escapeHtml(reviewer.explanation)}</p>
+        ${reviewer.formula ? `<div class="notice warm"><strong>Formula:</strong> ${escapeHtml(reviewer.formula)}</div>` : ""}
+        <h2>Key terms</h2><p>${escapeHtml(reviewer.keyTerm || reviewer.formula || "Show your work clearly.")}</p>
+        <h2>Step-by-step guide</h2><ol>${reviewer.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
+        <h2>Worked example</h2><p>${escapeHtml(reviewer.example)}</p>
+        <h2>Common mistakes</h2><p>${escapeHtml(reviewer.mistakes)}</p>
+        <h2>Quick recap</h2><p>${escapeHtml(reviewer.recap)}</p>
+        <h2>Practice preview</h2><ol>${preview}</ol>
       </article>
+      <div class="actions"><button class="btn btn-primary" type="button" data-action="start-curriculum-quiz">Begin quiz · 4 questions</button><button class="btn btn-quiet" type="button" data-action="curriculum-topics">Back to topics</button></div>
     </section>`;
   }
 
-  function renderLearningResults() {
-    const result = learningData().lastResult;
-    if (!result || !Array.isArray(result.questions)) return renderLearningDashboard();
-    const topic = learningCatalog().getTopic(result.grade, result.mode, result.topicId);
-    if (!topic) return renderLearningDashboard();
-    const correct = result.questions.filter((question) => question.wasCorrect).length;
-    const percent = Math.round(correct / result.questions.length * 100);
-    const progressKey = learningProgressKey(result.grade, result.mode, result.difficulty, result.topicId);
-    const record = learningData().progress[progressKey] || {};
-    const missed = result.questions.filter((question) => !question.wasCorrect);
-    return `<section class="screen learning-results center">
-      <div class="hero-emblem" aria-hidden="true">✦</div><div class="eyebrow">Grade ${result.grade} · ${result.mode.toUpperCase()} · ${learningCatalog().levelInfo[result.difficulty].label}</div>
-      <h1 class="serif">${percent >= 80 ? "Lantern Lit!" : "Practice Makes Progress"}</h1>
-      <p class="muted">${escapeHtml(topic.title)} · ${correct}/${result.questions.length} correct</p>
-      <div class="stats-strip">
-        <div class="stat-card"><strong>${percent}%</strong><span>This quiz accuracy</span></div>
-        <div class="stat-card"><strong>${record.bestAccuracy || percent}%</strong><span>Best topic accuracy</span></div>
-        <div class="stat-card"><strong>+${result.coinsEarned || 0} 🪙</strong><span>Coins earned this quiz</span></div>
-      </div>
-      <div class="notice warm" style="margin-top:16px">You earned ${result.xpEarned || 0} XP. Overall wallet: ${currentProfile().coins} coins · ${learningData().xp} XP.</div>
-      ${missed.length ? `<section class="panel panel-pad learning-review-missed"><h2 class="serif">Review questions to practice</h2>${missed.map((question) => `<article class="learning-missed-question"><h3>${escapeHtml(question.prompt)}</h3><p><strong>Answer:</strong> ${escapeHtml(question.correctAnswer)}</p><p>${escapeHtml(question.explanation)}</p></article>`).join("")}</section>` : `<p class="notice" style="margin-top:16px">Excellent work—you answered every question correctly.</p>`}
-      <div class="actions"><button class="btn btn-primary" type="button" data-action="learning-retry">Try this topic again</button><button class="btn" type="button" data-action="learning-topics">Choose another topic</button><button class="btn" type="button" data-action="learning-dashboard">Grade dashboard</button></div>
+  function renderCurriculumQuiz() {
+    if (!learningSession) return renderCurriculumTopics();
+    const question = learningSession.questions[learningSession.questionIndex];
+    if (!question) return renderCurriculumResult();
+    const submitted = Boolean(question.submitted);
+    const selectedChoice = question.choices.find((choice) => choice.id === question.selectedId);
+    return `<section class="screen"><div class="row spread"><div><div class="eyebrow">${escapeHtml(currentProfile().profile.grade)} · ${learningSession.mode === "basa" ? "BASA" : "BILANG"} quiz</div><h1 class="serif">${escapeHtml(learningSession.topic)}</h1></div><span class="badge">Question ${learningSession.questionIndex + 1} / ${learningSession.questions.length}</span></div>
+      ${learningSession.mode === "basa" ? `<article class="panel panel-pad"><p class="story-text">${escapeHtml(learningSession.passage)}</p></article>` : ""}
+      <section class="panel panel-pad" style="margin-top:18px">
+        <h2>${escapeHtml(question.prompt)}</h2><div class="choice-grid">${question.choices.map((choice) => {
+          let stateClass = "";
+          if (submitted) {
+            if (choice.id === question.correctId) stateClass = "correct";
+            else if (choice.id === question.selectedId) stateClass = "incorrect";
+          }
+          return `<button class="choice-button ${stateClass}" type="button" data-action="curriculum-choice" data-id="${choice.id}" ${submitted ? "disabled" : ""}>${escapeHtml(choice.label)}</button>`;
+        }).join("")}</div>
+        ${submitted ? `<div class="notice warm" style="margin-top:16px" aria-live="polite"><strong>${question.wasCorrect ? "Correct!" : "Review this answer."}</strong><p>${escapeHtml(question.explanation)}</p></div>` : ""}
+        <div class="actions">${submitted
+          ? `<button class="btn btn-primary" type="button" data-action="curriculum-next">${learningSession.questionIndex === learningSession.questions.length - 1 ? "See results" : "Next question"}</button>`
+          : `<button class="btn btn-primary" type="button" data-action="curriculum-submit" ${selectedChoice ? "" : "disabled"}>Submit answer</button>`}</div>
+      </section>
     </section>`;
   }
 
-  function updateLearningContextFromQuiz(quiz = learningQuiz) {
-    if (!quiz) return;
-    learningContext = { grade: quiz.grade, mode: quiz.mode, subject: quiz.subject || "", difficulty: quiz.difficulty, topicId: quiz.topicId };
+  function renderCurriculumResult() {
+    const p = currentProfile();
+    const percent = learningSession ? Math.round(learningSession.correct / learningSession.questions.length * 100) : 0;
+    return `<section class="screen panel panel-pad center"><div class="eyebrow">Topic quiz complete</div><h1 class="serif">${percent >= 75 ? "Brave progress!" : "Good practice!"}</h1>
+      <div class="stats-strip"><div class="stat-card"><strong>${percent}%</strong><span>Score</span></div><div class="stat-card"><strong>${learningSession.correct}/${learningSession.questions.length}</strong><span>Correct answers</span></div><div class="stat-card"><strong>${learningSession.earnedCoins}</strong><span>Coins earned</span></div></div>
+      <p class="muted">${percent >= 75 ? "You are ready to increase the difficulty or try another topic." : "Review the lesson, use Easy Mode, and retry after studying the explanations."}</p>
+      <div class="actions"><button class="btn btn-primary" type="button" data-action="retry-curriculum">Retry topic</button><button class="btn" type="button" data-action="curriculum-topics">Choose another topic</button><button class="btn btn-quiet" type="button" data-action="grade-dashboard">Grade dashboard</button></div>
+    </section>`;
   }
 
-  function openLearningPath() {
-    const savedQuiz = learningData().activeQuiz;
-    learningQuiz = savedQuiz;
-    learningView = savedQuiz ? "quiz" : "grades";
-    if (savedQuiz) updateLearningContextFromQuiz(savedQuiz);
-    else learningContext.grade = learningData().selectedGrade;
-    screen = "learning";
+  function learningRecord() {
+    const p = currentProfile();
+    const grade = p.profile.grade;
+    p.learning = p.learning && typeof p.learning === "object" ? p.learning : {};
+    p.learning[grade] = p.learning[grade] && typeof p.learning[grade] === "object" ? p.learning[grade] : {};
+    return p.learning[grade];
+  }
+
+  function curriculumKey(mode, difficulty, topic) {
+    return `${mode}:${difficulty}:${topic}`;
+  }
+
+  function recommendationFor(grade) {
+    const p = currentProfile();
+    const learning = p.learning?.[grade] || {};
+    let weakest = null;
+    let strongest = null;
+    Object.entries(learning).forEach(([key, record]) => {
+      if (!record || !record.correct && !record.incorrect) return;
+      const accuracy = record.correct / Math.max(1, record.correct + record.incorrect);
+      const item = { key, accuracy, record };
+      if (!weakest || accuracy < weakest.accuracy) weakest = item;
+      if (!strongest || accuracy > strongest.accuracy) strongest = item;
+    });
+    if (weakest && weakest.accuracy < 0.6) {
+      const [, difficulty, topic] = weakest.key.split(":");
+      return { mode: weakest.key.startsWith("basa") ? "basa" : "bilang", topic: topic || "Review the weakest topic", message: `Your current accuracy is below 60%. Review the lesson and begin with Easy Mode.` };
+    }
+    if (strongest && strongest.accuracy >= 0.8) {
+      return { mode: strongest.key.startsWith("basa") ? "basa" : "bilang", topic: strongest.key.split(":").slice(2).join(":") || "Try an advanced topic", message: "This topic is progressing well. Try the next difficulty level when you are ready." };
+    }
+    const mode = "basa";
+    const topic = window.QUESTAR_CURRICULUM?.getTopics(grade, mode)[0] || "Reading comprehension";
+    return { mode, topic, message: "A balanced next step is to begin with the first BASA topic in Easy Mode." };
+  }
+
+  function startCurriculumQuiz() {
+    const p = currentProfile();
+    const difficulty = p.profile.curriculumDifficulty || "easy";
+    const reviewer = window.QUESTAR_CURRICULUM.getReviewer(p.profile.grade, pendingMode, difficulty, selectedCurriculumTopic);
+    if (!reviewer) return;
+    const sourceQuestions = reviewer.practice?.questions || [];
+    learningSession = {
+      mode: pendingMode,
+      topic: selectedCurriculumTopic,
+      difficulty,
+      passage: reviewer.practice?.passage || "",
+      correct: 0,
+      earnedCoins: 0,
+      questionIndex: 0,
+      questions: sourceQuestions.map((question) => ({
+        ...question,
+        selectedId: "",
+        submitted: false,
+        wasCorrect: false
+      }))
+    };
+    if (!learningSession.questions.length) {
+      learningSession = null;
+      showToast("This reviewer does not have quiz questions yet.");
+      return;
+    }
+    reportLearningActivity("quiz_attempted", { mode: pendingMode === "basa" ? "basa" : "math" });
+    save();
+    go("curriculum-quiz");
+  }
+
+  function selectCurriculumChoice(choiceId) {
+    if (!learningSession) return;
+    const question = learningSession.questions[learningSession.questionIndex];
+    if (!question || question.submitted) return;
+    if (!question.choices.some((choice) => choice.id === choiceId)) return;
+    question.selectedId = choiceId;
+    playSfx("select");
     render();
   }
 
-  function beginLearningQuiz() {
-    const topic = getLearningTopic();
-    if (!topic) return showToast("Choose an available topic before starting a quiz.");
-    if (learningQuiz && !(learningQuiz.grade === learningContext.grade && learningQuiz.mode === learningContext.mode
-      && learningQuiz.difficulty === learningContext.difficulty && learningQuiz.topicId === topic.id)) {
-      if (!window.confirm("Replace your saved in-progress quiz? Its answers will not be kept.")) return;
+  function submitCurriculumAnswer() {
+    if (!learningSession) return;
+    const p = currentProfile();
+    const question = learningSession.questions[learningSession.questionIndex];
+    if (!question || question.submitted || !question.selectedId) return;
+    question.submitted = true;
+    question.wasCorrect = question.selectedId === question.correctId;
+    const difficulty = learningSession.difficulty;
+    const key = curriculumKey(learningSession.mode, difficulty, learningSession.topic);
+    const record = p.learning[p.profile.grade][key] || {
+      correct: 0,
+      incorrect: 0,
+      attempts: 0,
+      completed: false,
+      reviewerViewed: false
+    };
+    record.attempts += 1;
+    record.reviewerViewed = true;
+    if (question.wasCorrect) {
+      record.correct += 1;
+      learningSession.correct += 1;
+      p.totalAnswers += 1;
+      p.totalCorrect += 1;
+      if (learningSession.mode === "basa") p.basaCorrect += 1;
+      else p.mathCorrect += 1;
+      const reward = window.QUESTAR_CURRICULUM.difficulties[difficulty]?.reward || 6;
+      const rewardId = `curriculum-answer:${key}:${question.id}`;
+      const amount = claimReward(rewardId, reward, "curriculum answer");
+      learningSession.earnedCoins += amount;
+      playSfx("correct");
+      reportLearningActivity("answer_correct", { mode: learningSession.mode === "basa" ? "basa" : "math", coins: amount });
+    } else {
+      record.incorrect += 1;
+      p.totalAnswers += 1;
+      p.currentStreak = 0;
+      playSfx("wrong");
+      reportLearningActivity("answer_incorrect", { mode: learningSession.mode === "basa" ? "basa" : "math" });
     }
-    if (learningQuiz && learningQuiz.grade === learningContext.grade && learningQuiz.mode === learningContext.mode
-      && learningQuiz.difficulty === learningContext.difficulty && learningQuiz.topicId === topic.id) {
-      learningView = "quiz";
-      screen = "learning";
+    p.learning[p.profile.grade][key] = record;
+    save();
+    render();
+  }
+
+  function nextCurriculumQuestion() {
+    if (!learningSession) return;
+    const question = learningSession.questions[learningSession.questionIndex];
+    if (!question?.submitted) return;
+    if (learningSession.questionIndex < learningSession.questions.length - 1) {
+      learningSession.questionIndex += 1;
+      playSfx("next");
+      save();
       render();
       return;
     }
-    const questions = learningCatalog().buildQuestions(topic, learningContext.difficulty);
-    if (!questions.length || questions.some((question) => question.choices.length !== 4
-      || new Set(question.choices.map((choice) => choice.label)).size !== 4
-      || !question.choices.some((choice) => choice.id === question.correctId))) {
-      throw new Error(`The ${topic.title} quiz contains an invalid question.`);
-    }
-    learningQuiz = {
-      grade: learningContext.grade,
-      mode: learningContext.mode,
-      subject: topic.subject || "",
-      difficulty: learningContext.difficulty,
-      topicId: topic.id,
-      questions,
-      questionIndex: 0,
-      coinsEarned: 0,
-      xpEarned: 0,
-      correctCount: 0,
-      startedAt: Date.now()
-    };
-    learningData().activeQuiz = learningQuiz;
-    learningView = "quiz";
-    screen = "learning";
-    save();
-    render();
+    finishCurriculumQuiz();
   }
 
-  function learningSubmitAnswer() {
-    const quiz = learningQuiz;
-    const question = quiz?.questions[quiz.questionIndex];
-    if (!quiz || !question || question.submitted || !question.selectedId) return;
-    const profile = currentProfile();
-    const key = learningProgressKey(quiz.grade, quiz.mode, quiz.difficulty, quiz.topicId);
-    const record = learningData().progress[key] || { attempts: 0, answers: 0, correct: 0, bestAccuracy: 0, lastAccuracy: 0, completed: false };
-    learningData().progress[key] = record;
-    const coinsBefore = profile.coins;
-    answerSubmissionInProgress = true;
-    deferredAnswerCoinReward = 0;
-    question.submitted = true;
-    question.wasCorrect = question.selectedId === question.correctId;
-    const correctChoice = question.choices.find((choice) => choice.id === question.correctId);
-    question.correctAnswer = correctChoice.label;
-    record.answers += 1;
-    if (question.wasCorrect) {
-      record.correct += 1;
-      quiz.correctCount += 1;
-      const rewardId = `learning-answer:${key}:${question.id}`;
-      const reward = learningCatalog().levelInfo[quiz.difficulty].reward;
-      claimReward(rewardId, reward, `${quiz.difficulty} learning answer`, null);
-      learningData().xp += 10;
-      quiz.xpEarned += 10;
-      profile.score += 10;
-      profile.bestScore = Math.max(profile.bestScore, profile.score);
-      profile.totalCorrect += 1;
-      profile.totalAnswers += 1;
-      if (quiz.mode === "basa") profile.basaCorrect += 1;
-      else profile.mathCorrect += 1;
-      profile.currentStreak += 1;
-      profile.bestStreak = Math.max(profile.bestStreak, profile.currentStreak);
-      const threshold = Math.max(2, profile.settings.streakThreshold || 3);
-      if (profile.currentStreak % threshold === 0) {
-        claimReward(`learning-streak:${profile.currentStreak}`, profile.settings.streakBonus, "learning streak bonus", null);
-      }
-    } else {
-      profile.totalAnswers += 1;
-      profile.currentStreak = 0;
+  function finishCurriculumQuiz() {
+    const p = currentProfile();
+    const key = curriculumKey(learningSession.mode, learningSession.difficulty, learningSession.topic);
+    const record = p.learning[p.profile.grade][key] || { correct: 0, incorrect: 0, attempts: 0 };
+    record.completed = learningSession.correct === learningSession.questions.length;
+    record.reviewerViewed = true;
+    record.lastCompletedAt = new Date().toISOString();
+    p.learning[p.profile.grade][key] = record;
+    if (learningSession.correct === learningSession.questions.length) {
+      const completionId = `curriculum-topic:${key}`;
+      const bonus = learningSession.difficulty === "hard" ? 20 : learningSession.difficulty === "medium" ? 14 : 8;
+      learningSession.earnedCoins += claimReward(completionId, bonus, "topic mastery bonus");
     }
-    quiz.coinsEarned += profile.coins - coinsBefore;
-    const coinCue = deferredAnswerCoinReward;
-    deferredAnswerCoinReward = 0;
-    answerSubmissionInProgress = false;
-    playSound(question.wasCorrect ? "correct" : "incorrect");
-    if (coinCue > 0) {
-      queuedCoinSoundAmount += coinCue;
-      window.clearTimeout(answerCoinSoundTimer);
-      answerCoinSoundTimer = window.setTimeout(() => {
-        const amount = queuedCoinSoundAmount;
-        queuedCoinSoundAmount = 0;
-        answerCoinSoundTimer = null;
-        playSound("coin", amount);
-      }, 520);
-    }
-    learningData().activeQuiz = quiz;
+    reportLearningActivity("quiz_completed", {
+      mode: learningSession.mode === "basa" ? "basa" : "math",
+      score: learningSession.correct / learningSession.questions.length * 100,
+      coins: learningSession.earnedCoins,
+      details: { topic: learningSession.topic, difficulty: learningSession.difficulty, grade: p.profile.grade }
+    });
+    if (learningSession.mode === "basa") p.completedQuests = [...new Set([...p.completedQuests, `curriculum:${p.profile.grade}:${key}`])];
+    else p.completedMath = [...new Set([...p.completedMath, `curriculum:${p.profile.grade}:${key}`])];
     save();
-    render();
-  }
-
-  function finishLearningQuiz() {
-    const quiz = learningQuiz;
-    if (!quiz || quiz.questionIndex !== quiz.questions.length - 1 || !quiz.questions.at(-1)?.submitted) return;
-    const profile = currentProfile();
-    const coinsBeforeCompletion = profile.coins;
-    const key = learningProgressKey(quiz.grade, quiz.mode, quiz.difficulty, quiz.topicId);
-    const record = learningData().progress[key];
-    const accuracy = Math.round(quiz.correctCount / quiz.questions.length * 100);
-    record.attempts += 1;
-    record.completed = true;
-    record.lastAccuracy = accuracy;
-    record.bestAccuracy = Math.max(record.bestAccuracy, accuracy);
-    record.lastPlayedAt = new Date().toISOString();
-    claimReward(`learning-complete:${key}`, 5, "topic quiz completion", null);
-    const topic = learningCatalog().getTopic(quiz.grade, quiz.mode, quiz.topicId);
-    if (topic && learningTopicStats(quiz.grade, quiz.mode, quiz.topicId).mastered) {
-      claimReward(`learning-mastery:${quiz.grade}:${quiz.mode}:${quiz.topicId}`, 15, "topic mastery", null);
-    }
-    quiz.coinsEarned += profile.coins - coinsBeforeCompletion;
-    learningData().lastResult = JSON.parse(JSON.stringify(quiz));
-    learningData().lastResult.accuracy = accuracy;
-    learningData().activeQuiz = null;
-    learningQuiz = null;
-    learningView = "results";
-    screen = "learning";
-    save();
-    render();
-  }
-
-  function handleLearningAction(action, target) {
-    const profile = currentProfile();
-    if (!profile) return go("entry");
-    const data = learningData();
-    if (action === "learning-paths" || action === "learning-grades") {
-      learningView = "grades";
-      screen = "learning";
-    } else if (action === "learning-dashboard") {
-      learningContext.grade = data.selectedGrade;
-      learningView = "dashboard";
-      screen = "learning";
-    } else if (action === "learning-progress") {
-      learningView = "progress";
-      screen = "learning";
-    } else if (action === "learning-select-grade") {
-      const grade = Number(target.dataset.grade);
-      if (!learningCatalog().grades.includes(grade)) return showToast("Choose a grade from 7 to 12.");
-      data.selectedGrade = grade;
-      profile.profile.grade = `Grade ${grade}`;
-      learningContext = { grade, mode: "basa", subject: "", difficulty: "easy", topicId: "" };
-      learningView = "dashboard";
-      screen = "learning";
-    } else if (action === "learning-pick-mode") {
-      learningContext.mode = target.dataset.mode === "basa" ? "basa" : "bilang";
-      learningContext.subject = "";
-      learningView = learningContext.grade === 12 && learningContext.mode === "bilang" ? "subjects" : "difficulty";
-      screen = "learning";
-    } else if (action === "learning-choose-mode-level") {
-      learningContext.mode = target.dataset.mode === "basa" ? "basa" : "bilang";
-      learningContext.difficulty = learningCatalog().difficulties.includes(target.dataset.difficulty) ? target.dataset.difficulty : "easy";
-      learningContext.subject = "";
-      learningView = learningContext.grade === 12 && learningContext.mode === "bilang" ? "subjects" : "topics";
-      screen = "learning";
-    } else if (action === "learning-select-subject") {
-      if (!learningCatalog().getSubjects(learningContext.grade).includes(target.dataset.subject)) return showToast("Choose Chemistry or Physics.");
-      learningContext.subject = target.dataset.subject;
-      learningView = "difficulty";
-      screen = "learning";
-    } else if (action === "learning-select-difficulty") {
-      if (!learningCatalog().difficulties.includes(target.dataset.difficulty)) return showToast("Choose Easy, Medium, or Hard.");
-      if (learningContext.grade === 12 && learningContext.mode === "bilang" && !learningContext.subject) {
-        learningView = "subjects";
-      } else {
-        learningContext.difficulty = target.dataset.difficulty;
-        learningView = "topics";
-      }
-      screen = "learning";
-    } else if (action === "learning-back-difficulty") {
-      learningView = learningContext.grade === 12 && learningContext.mode === "bilang" && learningContext.subject ? "difficulty" : "difficulty";
-      screen = "learning";
-
-    } else if (action === "learning-open-topic") {
-      const topic = learningCatalog().getTopic(learningContext.grade, learningContext.mode, target.dataset.topic);
-      if (!topic || (topic.subject || "") !== (learningContext.subject || "")) return showToast("That topic is not available in this learning path.");
-      learningContext.topicId = topic.id;
-      learningView = "lesson";
-      const key = learningReviewKey(learningContext.grade, learningContext.mode, learningContext.difficulty, topic.id);
-      if (!data.reviewed.includes(key)) data.reviewed.push(key);
-      screen = "learning";
-    } else if (action === "learning-open-recommendation") {
-      const topic = learningCatalog().getTopic(learningContext.grade, target.dataset.mode, target.dataset.topic);
-      if (!topic) return showToast("That recommendation is no longer available.");
-      learningContext.mode = topic.mode;
-      learningContext.subject = topic.subject || "";
-      learningContext.topicId = topic.id;
-      learningContext.difficulty = learningCatalog().difficulties.includes(target.dataset.difficulty) ? target.dataset.difficulty : "easy";
-      const key = learningReviewKey(learningContext.grade, topic.mode, learningContext.difficulty, topic.id);
-      if (!data.reviewed.includes(key)) data.reviewed.push(key);
-      learningView = "lesson";
-      screen = "learning";
-    } else if (action === "learning-topics") {
-      learningView = "topics";
-      screen = "learning";
-    } else if (action === "learning-begin-quiz") {
-      beginLearningQuiz();
-      return;
-    } else if (action === "learning-mark-review") {
-      const topic = getLearningTopic();
-      if (!topic) return showToast("Choose a topic before completing its reviewer.");
-      const key = learningReviewKey(learningContext.grade, learningContext.mode, learningContext.difficulty, topic.id);
-      if (!data.completedReviewers.includes(key)) {
-        data.completedReviewers.push(key);
-        claimReward(`learning-review:${key}`, 2, "reviewer completion", null);
-      }
-    } else if (action === "learning-resume-quiz") {
-      learningQuiz = data.activeQuiz;
-      if (!learningQuiz) return showToast("There is no saved quiz to resume.");
-      updateLearningContextFromQuiz(learningQuiz);
-      learningView = "quiz";
-      screen = "learning";
-    } else if (action === "learning-select-answer") {
-      const question = learningQuiz?.questions[learningQuiz.questionIndex];
-      if (!question || question.submitted || !question.choices.some((choice) => choice.id === target.dataset.id)) return;
-      question.selectedId = target.dataset.id;
-    } else if (action === "learning-submit-answer") {
-      learningSubmitAnswer();
-      return;
-    } else if (action === "learning-next-question") {
-      const quiz = learningQuiz;
-      const question = quiz?.questions[quiz.questionIndex];
-      if (!question?.submitted) return;
-      if (quiz.questionIndex === quiz.questions.length - 1) {
-        finishLearningQuiz();
-        return;
-      }
-      quiz.questionIndex += 1;
-      data.activeQuiz = quiz;
-    } else if (action === "learning-pause-quiz") {
-      learningView = "dashboard";
-      screen = "learning";
-    } else if (action === "learning-retry") {
-      const result = data.lastResult;
-      if (!result) return;
-      learningContext = { grade: result.grade, mode: result.mode, subject: result.subject || "", difficulty: result.difficulty, topicId: result.topicId };
-      beginLearningQuiz();
-      return;
-    } else {
-      return;
-    }
-    save();
-    render();
+    unlockAchievements();
+    go("curriculum-result");
   }
 
   function renderModeSelect() {
@@ -1161,9 +899,9 @@
         <button class="card tile" type="button" data-action="choose-mode" data-mode="math"><span class="card-icon">🔢</span><h2>MATH Mode</h2><p>Practice eight math categories, explain your thinking, build a streak, and earn shared coins.</p><span class="badge" style="margin-top:16px">Practice · Battles · Streaks</span></button>
       </div>
       <section class="panel panel-pad" style="margin-top:18px"><h2 class="serif">Difficulty paths</h2><div class="grid grid-three">
-        <div><h3>Easy</h3><p class="muted small">Basic concepts, clear prompts, visual hints, and no forced timer.</p></div>
-        <div><h3>Medium</h3><p class="muted small">Moderate reasoning and multi-step questions with less guidance.</p></div>
-        <div><h3>Hard</h3><p class="muted small">Advanced questions, deeper reasoning, and minimal hints.</p></div>
+        <div><h3>Grade 7–8 · Easy</h3><p class="muted small">Gentler questions and supportive Taglish prompts. No forced timer.</p></div>
+        <div><h3>Grade 9–10 · Hard</h3><p class="muted small">More challenging questions with a 60-second timer per question.</p></div>
+        <div><h3>Grade 11–12 · Ultra</h3><p class="muted small">Complex but answerable challenges with a 50-second timer per question.</p></div>
       </div></section>
       <div class="actions"><button class="btn btn-quiet" type="button" data-action="menu">Back to menu</button></div>
     </section>`;
@@ -1173,19 +911,18 @@
     const mode = pendingMode || "basa";
     return `<section class="screen panel panel-pad">
       <div class="eyebrow">${mode === "basa" ? "BASA Mode" : "MATH Mode"}</div><h1 class="serif">Set Your Challenge</h1>
-      <p class="muted">You can change this anytime. Easy uses basic prompts, Medium adds reasoning, and Hard uses advanced multi-step challenges.</p>
+      <p class="muted">You can change this anytime. Easy mode has no forced timer; Hard uses 60 seconds; Ultra uses 50 seconds per question.</p>
       <div class="grid grid-three">
         ${[
-          ["easy", "Easy", "Basic concepts, clear prompts, visual hints, and guided support."],
-          ["medium", "Medium", "Moderate-length questions, analysis, and multi-step application."],
-          ["hard", "Hard", "Advanced grade-level questions, complex reasoning, and minimal hints."]
+          ["easy", "Grade 7–8 · Easy", "Clear prompts, simpler vocabulary, visual hints, and Taglish support where useful."],
+          ["hard", "Grade 9–10 · Hard", "More challenging questions, full English, and a 60-second challenge timer."],
+          ["ultra", "Grade 11–12 · Ultra", "Complex English, harder but answerable questions, and a 50-second timer."]
         ].map(([id, label, description]) => `<button class="card tile" type="button" data-action="set-difficulty" data-value="${id}" data-mode="${mode}"><h2>${label}</h2><p>${description}</p>${currentProfile().profile.difficulty === id ? `<span class="badge" style="margin-top:14px">Current choice</span>` : ""}</button>`).join("")}
       </div>
       <div class="actions"><button class="btn btn-quiet" type="button" data-action="mode-select">Back</button></div>
     </section>`;
   }
 
-  let pendingMode = "basa";
 
   function renderStories() {
     return `<section class="screen"><div class="eyebrow">BASA · Choose a tale</div><h1 class="serif">Stories of the Realm</h1>
@@ -1267,12 +1004,11 @@
     const story = isBasa ? getStory(game.storyId) : null;
     const healthPercent = Math.max(0, Math.round(game.health / game.maxHealth * 100));
     const timerLimit = timerForDifficulty(currentProfile().profile.difficulty);
-    const showCelebration = question.wasCorrect && celebrationsEnabled(currentProfile().settings);
     return `<section class="screen">
       <div class="row spread"><div><div class="eyebrow">${isBasa ? "BASA · Reading battle" : `MATH · ${escapeHtml(game.category)}`}</div><h1 class="serif">${isBasa ? escapeHtml(story?.title || "Story quest") : "The Challenge Arena"}</h1></div>
-        <div class="row"><span class="badge coin-badge ${question.wasCorrect && question.coinReward > 0 ? "coin-earned" : ""}">🪙 ${currentProfile().coins}${question.wasCorrect && question.coinReward > 0 ? `<span class="coin-gain" aria-hidden="true">+${question.coinReward}</span>` : ""}</span>${isBasa ? `<span class="badge">💛 ${game.lives} ${game.lives === 1 ? "life" : "lives"}</span>` : `<span class="badge">🔥 Streak ${currentProfile().currentStreak}</span>`}</div>
+        <div class="row"><span class="badge">🪙 ${currentProfile().coins}</span>${isBasa ? `<span class="badge">💛 ${game.lives} ${game.lives === 1 ? "life" : "lives"}</span>` : `<span class="badge">🔥 Streak ${currentProfile().currentStreak}</span>`}</div>
       </div>
-      <div class="panel panel-pad quiz-panel">
+      <div class="panel panel-pad">
         <div class="row spread"><span class="badge">${difficultyName(currentProfile().profile.difficulty)}</span><span class="small muted">Question ${game.questionIndex + 1} · ${isBasa ? "Monster battle" : `Category: ${escapeHtml(game.category)}`}</span>${timerLimit ? `<span class="timer" id="timer-display" aria-live="polite">⏱ ${game.timeLeft ?? timerLimit}s</span>` : ""}</div>
         <div class="battle-arena">
           <div class="creature"><span class="creature-icon">${isBasa ? story?.monsterIcon : game.monsterIcon}</span><span class="creature-name">${isBasa ? escapeHtml(story?.monster || "Story wisp") : escapeHtml(game.monsterName)}</span></div>
@@ -1285,12 +1021,11 @@
         <div class="choice-grid" role="group" aria-label="Answer choices">${question.choices.map((choice) => {
           const submitted = question.submitted;
           let stateClass = "";
-          if (submitted && choice.id === question.correctId) stateClass = `correct${showCelebration ? " answer-pop" : ""}`;
-          else if (submitted && choice.id === question.selectedId && !question.wasCorrect) stateClass = "incorrect answer-shake";
+          if (submitted && choice.id === question.correctId) stateClass = "correct";
+          else if (submitted && choice.id === question.selectedId && !question.wasCorrect) stateClass = "incorrect";
           return `<button class="choice-button ${stateClass}" type="button" data-action="select-choice" data-id="${escapeHtml(choice.id)}" aria-pressed="${question.selectedId === choice.id}" ${submitted ? "disabled" : ""}>${escapeHtml(choice.label)}</button>`;
         }).join("")}</div>
-        ${question.submitted ? `${showCelebration ? `<div class="answer-callout" aria-hidden="true">${escapeHtml(question.celebrationMessage || "Nice!")}${question.coinReward > 0 ? `<span>✨ CORRECT! +${question.coinReward} COINS ✨</span>` : "<span>✨ CORRECT! ✨</span>"}</div>` : ""}
-          <div class="feedback ${question.wasCorrect ? "notice" : "notice support"}" role="status"><strong>${question.wasCorrect ? "Correct!" : "Not quite!"}</strong> ${escapeHtml(question.feedback)}</div>${question.explanation ? `<p class="small muted" style="margin:10px 0 0">${escapeHtml(question.explanation)}</p>` : ""}
+        ${question.submitted ? `<div class="feedback ${question.wasCorrect ? "notice" : "notice support"}" role="status">${escapeHtml(question.feedback)}</div>${question.explanation ? `<p class="small muted" style="margin:10px 0 0">${escapeHtml(question.explanation)}</p>` : ""}
           <div class="actions"><button class="btn btn-primary" type="button" data-action="next-question">${game.terminal ? "See results →" : "Next question →"}</button></div>` :
           `<div class="actions"><button class="btn btn-primary" type="button" data-action="submit-answer" ${question.selectedId ? "" : "disabled"}>Submit answer</button><button class="btn btn-quiet" type="button" data-action="menu">Save & return to menu</button></div>`}
       </div>
@@ -1368,10 +1103,6 @@
         <article class="card"><h2>Reading</h2><p>${p.basaCorrect} correct comprehension answers · ${totalBasa} stories practiced.</p></article>
         <article class="card"><h2>Mathematics</h2><p>${p.mathCorrect} correct math answers · current streak ${p.currentStreak} · best streak ${p.bestStreak}.</p></article>
       </div>
-      <section class="panel panel-pad" style="margin-top:18px"><div class="row spread"><h2 class="serif">Grade ${p.learning.selectedGrade} learning path</h2><span class="badge">✨ ${p.learning.xp} XP</span></div>
-        <p class="muted">${learningGradeSummary(p.learning.selectedGrade).accuracy}% accuracy across ${learningGradeSummary(p.learning.selectedGrade).quizzes} grade-specific quiz attempts. BASA and BILANG topic progress is tracked separately.</p>
-        <button class="btn btn-primary" type="button" data-action="learning-paths">Open Grade Learning Paths</button>
-      </section>
       <div class="actions"><button class="btn btn-primary" type="button" data-action="mode-select">Keep learning</button><button class="btn" type="button" data-action="profile">View profile</button><button class="btn btn-quiet" type="button" data-action="menu">Menu</button></div>
     </section>`;
   }
@@ -1435,19 +1166,20 @@
     const s = p.settings;
     return `<section class="screen"><div class="eyebrow">Make the realm comfortable</div><h1 class="serif">Settings</h1>
       <form id="settings-form" class="panel panel-pad stack">
+        <h2>Sound & music</h2>
+        <label class="check-line"><input type="checkbox" name="soundEffects" ${s.soundEffects ? "checked" : ""}> Sound effects</label>
+        <label class="check-line"><input type="checkbox" name="backgroundMusic" ${s.backgroundMusic ? "checked" : ""}> Background music</label>
+        <div class="field-grid audio-volume-grid">
+          ${volumeField("Master volume", "masterVolume", s.masterVolume)}
+          ${volumeField("Sound effects volume", "effectsVolume", s.effectsVolume)}
+          ${volumeField("Music volume", "musicVolume", s.musicVolume)}
+        </div>
+        <p class="field-help">Original synthesized fantasy audio starts after your first interaction. Your sound preferences are saved with this local profile.</p>
+        <div class="divider"></div>
         <h2>Accessibility & display</h2>
         <label class="check-line"><input type="checkbox" name="animations" ${s.animations ? "checked" : ""}> Enable subtle animations</label>
         <label class="check-line"><input type="checkbox" name="reducedMotion" ${s.reducedMotion ? "checked" : ""}> Prefer reduced motion</label>
         <label class="check-line"><input type="checkbox" name="largeText" ${s.largeText ? "checked" : ""}> Use larger text</label>
-        <label class="check-line"><input type="checkbox" name="celebrationEffects" ${s.celebrationEffects ? "checked" : ""}> Celebration feedback</label>
-        <label class="check-line"><input type="checkbox" name="confetti" ${s.confetti ? "checked" : ""}> Confetti bursts</label>
-        <label class="check-line"><input type="checkbox" name="screenEffects" ${s.screenEffects ? "checked" : ""}> Screen glow effects</label>
-        <div class="divider"></div><h2>Audio</h2>
-        <label class="check-line"><input type="checkbox" name="soundEffects" data-audio-setting ${s.soundEffects ? "checked" : ""}> Sound effects</label>
-        <label class="check-line"><input type="checkbox" name="backgroundMusic" data-audio-setting ${s.backgroundMusic ? "checked" : ""}> Background music</label>
-        ${audioSlider("Master volume", "masterVolume", s.masterVolume)}
-        ${audioSlider("Sound effects volume", "effectsVolume", s.effectsVolume)}
-        ${audioSlider("Music volume", "musicVolume", s.musicVolume)}
         <div class="divider"></div><h2>Reward rules</h2>
         <p class="field-help">These values affect future rewards. Wrong BASA answers never remove coins. Protected story, quest, and achievement rewards are one-time per profile; correct answer rewards are protected once per stable question ID.</p>
         <div class="field-grid">
@@ -1471,9 +1203,9 @@
     return `<div class="field"><label for="reward-${name}">${label} · coins</label><input id="reward-${name}" name="${name}" type="number" min="0" max="1000" value="${value}" required></div>`;
   }
 
-  function audioSlider(label, name, value) {
+  function volumeField(label, name, value) {
     const percent = Math.round(value * 100);
-    return `<div class="field audio-slider"><label for="audio-${name}">${label} <output id="${name}-value" for="audio-${name}">${percent}%</output></label><input id="audio-${name}" name="${name}" type="range" min="0" max="100" value="${percent}" data-audio-setting></div>`;
+    return `<div class="field"><label for="${name}">${label} · <output id="${name}-value" for="${name}">${percent}%</output></label><input id="${name}" name="${name}" type="range" min="0" max="1" step="0.05" value="${value}"></div>`;
   }
 
   const DEMO_PLAYERS = [
@@ -1519,6 +1251,19 @@
     return game?.questions[game.questionIndex] || null;
   }
 
+  function reportLearningActivity(type, values = {}) {
+    window.dispatchEvent(new CustomEvent("questar:activity", {
+      detail: {
+        type,
+        mode: Object.prototype.hasOwnProperty.call(values, "mode") ? values.mode : game?.mode || null,
+        score: Number.isFinite(values.score) ? values.score : null,
+        coins: Number.isInteger(values.coins) ? values.coins : null,
+        durationSeconds: Number.isInteger(values.durationSeconds) ? values.durationSeconds : null,
+        details: values.details || {}
+      }
+    }));
+  }
+
   function shuffled(items) {
     const result = items.slice();
     for (let index = result.length - 1; index > 0; index -= 1) {
@@ -1543,7 +1288,9 @@
       wasCorrect: false,
       feedback: ""
     }));
-    game = { mode: "basa", storyId, questions: q, questionIndex: 0, health: 2, maxHealth: 2, lives: 3, earned: [], correctCount: 0, terminal: false, category: "" };
+    game = { mode: "basa", storyId, questions: q, questionIndex: 0, health: 2, maxHealth: 2, lives: 3, earned: [], correctCount: 0, terminal: false, category: "", startedAt: Date.now() };
+    reportLearningActivity("quiz_attempted", { mode: "basa" });
+    playSfx("quest");
     const profile = currentProfile();
     claimReward(`read:${story.id}`, profile.settings.rewards.reading, "Reading completion", game);
     save();
@@ -1557,7 +1304,9 @@
       showToast("A challenge could not be validated. Please choose another category.");
       return;
     }
-    game = { mode: "math", category, questions, questionIndex: 0, health: 3, maxHealth: 3, lives: null, monsterName: randomMonster(), monsterIcon: "🐲", earned: [], correctCount: 0, terminal: false };
+    game = { mode: "math", category, questions, questionIndex: 0, health: 3, maxHealth: 3, lives: null, monsterName: randomMonster(), monsterIcon: "🐲", earned: [], correctCount: 0, terminal: false, startedAt: Date.now() };
+    reportLearningActivity("quiz_attempted", { mode: "math" });
+    playSfx("quest");
     currentProfile().currentStreak = currentProfile().currentStreak || 0;
     save();
     go("battle");
@@ -1568,7 +1317,7 @@
   }
 
   function timerForDifficulty(difficulty) {
-    return difficulty === "hard" ? 60 : difficulty === "medium" ? 60 : 0;
+    return difficulty === "hard" ? 60 : difficulty === "ultra" ? 50 : 0;
   }
 
   function startTimer() {
@@ -1597,8 +1346,8 @@
   function selectAnswer(id) {
     const question = currentQuestion();
     if (!question || question.submitted || !question.choices.some((choice) => choice.id === id)) return;
+    if (question.selectedId !== id) playSfx("select");
     question.selectedId = id;
-    playSound("select");
     save();
     render();
   }
@@ -1608,21 +1357,20 @@
     const profile = currentProfile();
     if (!question || question.submitted || game.terminal) return;
     if (!timedOut && !question.selectedId) return;
-    answerSubmissionInProgress = true;
-    deferredAnswerCoinReward = 0;
     if (choiceId && question.selectedId !== choiceId) question.selectedId = choiceId;
     clearTimer();
-    const coinsBeforeAnswer = profile.coins;
     question.submitted = true;
     question.wasCorrect = !timedOut && question.selectedId === question.correctId;
+    playSfx(question.wasCorrect ? "correct" : "wrong");
+    reportLearningActivity(question.wasCorrect ? "answer_correct" : "answer_incorrect", {
+      score: question.wasCorrect ? currentProfile().score + 10 : currentProfile().score
+    });
     profile.totalAnswers += 1;
     if (question.wasCorrect) {
       game.correctCount += 1;
       profile.totalCorrect += 1;
       profile.score += 10;
       profile.bestScore = Math.max(profile.bestScore, profile.score);
-      profile.currentStreak += 1;
-      profile.bestStreak = Math.max(profile.bestStreak, profile.currentStreak);
       game.health = Math.max(0, game.health - 1);
       if (game.mode === "basa") {
         profile.basaCorrect += 1;
@@ -1631,22 +1379,16 @@
       } else {
         profile.mathCorrect += 1;
         claimReward(`answer:${question.id}`, profile.settings.rewards.mathCorrect, "MATH answer", game);
+        profile.currentStreak += 1;
+        profile.bestStreak = Math.max(profile.bestStreak, profile.currentStreak);
         const threshold = Math.max(2, profile.settings.streakThreshold);
         if (profile.currentStreak % threshold === 0) claimReward(`streak:${question.id}`, profile.settings.streakBonus, "streak bonus", game);
         question.feedback = "Correct! Your calculation damages the monster and moves your streak forward.";
       }
-      if (profile.currentStreak % 10 === 0) {
-        const threshold = Math.max(2, profile.settings.streakThreshold);
-        if (game.mode !== "math" || profile.currentStreak % threshold !== 0) {
-          claimReward(`legendary-streak:${Math.floor(profile.currentStreak / 10)}`, profile.settings.streakBonus, "legendary streak bonus", game);
-        }
-      }
-      question.celebrationMessage = celebrationMessageForStreak(profile.currentStreak);
       question.explanation = question.explanation || question.mathExplanation;
       unlockAchievements();
       question.feedback += game.mode === "basa" ? " The story clue supports your answer." : "";
     } else {
-      profile.currentStreak = 0;
       if (game.mode === "basa") {
         game.lives = Math.max(0, game.lives - 1);
         question.feedback = game.lives === 0
@@ -1654,6 +1396,7 @@
           : game.lives === 1 ? "You have 1 life left. You can still do this! Take a breath and look for the story detail."
             : `You have ${game.lives} lives left. You're learning—read the story clue again when you're ready.`;
       } else {
+        profile.currentStreak = 0;
         const correct = question.choices.find((choice) => choice.id === question.correctId);
         question.feedback = timedOut ? `Time is up for this question. The answer was ${correct?.label}. A fresh challenge is ready when you are.` : `Good try. The answer is ${correct?.label}. Review the steps, then keep practicing.`;
         profile.score = Math.max(0, profile.score);
@@ -1668,102 +1411,8 @@
       game.terminal = true;
       finishDefeat();
     }
-    question.coinReward = question.wasCorrect ? profile.coins - coinsBeforeAnswer : 0;
-    const streakTier = question.wasCorrect ? celebrationTierForStreak(profile.currentStreak) : "";
-    answerSubmissionInProgress = false;
-    const coinCueAmount = deferredAnswerCoinReward;
-    deferredAnswerCoinReward = 0;
-    playSound(question.wasCorrect ? ({ combo: "combo", epic: "epic", legendary: "legendary" }[streakTier] || "correct") : "incorrect");
-    if (coinCueAmount > 0) {
-      queuedCoinSoundAmount += coinCueAmount;
-      window.clearTimeout(answerCoinSoundTimer);
-      const delay = streakTier === "legendary" ? 850 : streakTier === "epic" ? 700 : 550;
-      answerCoinSoundTimer = window.setTimeout(() => {
-        const amount = queuedCoinSoundAmount;
-        queuedCoinSoundAmount = 0;
-        answerCoinSoundTimer = null;
-        playSound("coin", amount);
-      }, delay);
-    }
     save();
     render();
-    if (question.wasCorrect) triggerAnswerCelebration(streakTier);
-  }
-
-  function celebrationTierForStreak(streak) {
-    if (streak >= 10) return "legendary";
-    if (streak >= 5) return "epic";
-    if (streak >= 3) return "combo";
-    if (streak >= 2) return "sparkle";
-    return "standard";
-  }
-
-  function celebrationMessageForStreak(streak) {
-    const messages = streak >= 10 ? ["LEGENDARY STREAK!", "Unstoppable!"]
-      : streak >= 5 ? ["Unstoppable!", "Amazing!", "On fire!"]
-        : streak >= 3 ? ["Amazing!", "Great job!", "On fire!"]
-          : streak >= 2 ? ["Nice!", "Great job!"]
-            : ["Great job!", "Nice work!"];
-    const options = messages.length > 1 ? messages.filter((message) => message !== lastCelebrationMessage) : messages;
-    lastCelebrationMessage = options[Math.floor(Math.random() * options.length)];
-    return lastCelebrationMessage;
-  }
-
-  function triggerAnswerCelebration(tier) {
-    const settings = currentProfile()?.settings;
-    if (!celebrationsEnabled(settings)) return;
-    if (settings.screenEffects) {
-      document.documentElement.classList.remove("celebration-pulse");
-      void document.documentElement.offsetWidth;
-      document.documentElement.classList.add("celebration-pulse");
-      window.clearTimeout(screenPulseTimer);
-      screenPulseTimer = window.setTimeout(() => {
-        document.documentElement.classList.remove("celebration-pulse");
-        screenPulseTimer = null;
-      }, 950);
-    }
-    if (settings.confetti) spawnConfetti(tier);
-  }
-
-  function celebrationsEnabled(settings) {
-    return Boolean(settings?.celebrationEffects && settings.animations && !settings.reducedMotion
-      && !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  }
-
-  function spawnConfetti(tier) {
-    document.querySelector(".confetti-layer")?.remove();
-    window.clearTimeout(confettiTimer);
-    const layer = document.createElement("div");
-    layer.className = "confetti-layer";
-    layer.setAttribute("aria-hidden", "true");
-    const count = tier === "legendary" ? 42 : tier === "epic" ? 32 : tier === "combo" ? 24 : tier === "sparkle" ? 14 : 10;
-    const colors = ["#55e6e1", "#66aaff", "#ffd76a", "#ba91ff", "#fff4df"];
-    const shapes = ["star", "square", "dot"];
-    for (let index = 0; index < count; index += 1) {
-      const particle = document.createElement("span");
-      particle.className = `confetti-particle confetti-${shapes[index % shapes.length]}`;
-      particle.style.setProperty("--particle-x", `${24 + Math.random() * 52}vw`);
-      particle.style.setProperty("--particle-drift", `${Math.random() * 32 - 16}vw`);
-      particle.style.setProperty("--particle-fall", `${65 + Math.random() * 35}vh`);
-      particle.style.setProperty("--particle-delay", `${Math.random() * .28}s`);
-      particle.style.setProperty("--particle-spin", `${Math.floor(Math.random() * 720 - 360)}deg`);
-      particle.style.setProperty("--particle-color", colors[index % colors.length]);
-      layer.append(particle);
-    }
-    document.body.append(layer);
-    confettiTimer = window.setTimeout(() => {
-      layer.remove();
-      confettiTimer = null;
-    }, 2100);
-  }
-
-  function clearCelebrationEffects() {
-    window.clearTimeout(confettiTimer);
-    window.clearTimeout(screenPulseTimer);
-    confettiTimer = null;
-    screenPulseTimer = null;
-    document.querySelector(".confetti-layer")?.remove();
-    document.documentElement.classList.remove("celebration-pulse");
   }
 
   function nextQuestion() {
@@ -1791,8 +1440,8 @@
       go("defeat");
       return;
     }
+    playSfx("next");
     game.timeLeft = undefined;
-    playSound("next");
     save();
     render();
   }
@@ -1804,8 +1453,8 @@
     profile.claimedRewards.push(id);
     profile.coins = Math.max(0, profile.coins + reward);
     if (activeGame) activeGame.earned.push({ id, amount: reward, label });
-    if (answerSubmissionInProgress) deferredAnswerCoinReward += reward;
-    else playSound("coin", reward);
+    reportLearningActivity("coins_earned", { coins: reward });
+    playSfx("coin", reward);
     return reward;
   }
 
@@ -1815,7 +1464,8 @@
       if (!profile.achievements.includes(achievement.id) && achievement.test(profile)) {
         profile.achievements.push(achievement.id);
         claimReward(`achievement:${achievement.id}`, profile.settings.rewards.achievement, `achievement: ${achievement.title}`, game);
-        playSound("achievement");
+        reportLearningActivity("achievement_unlocked", { details: { achievement_id: achievement.id } });
+        playSfx("achievement");
         showToast(`Achievement unlocked: ${achievement.title}`);
       }
     }
@@ -1824,6 +1474,7 @@
   function finishVictory() {
     if (!game || game.victoryHandled) return;
     game.victoryHandled = true;
+    playSfx("victory");
     const profile = currentProfile();
     const activityId = game.mode === "basa" ? game.storyId : game.category.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     profile.completedQuests = [...new Set([...profile.completedQuests, `${game.mode}:${activityId}`])];
@@ -1834,15 +1485,23 @@
     claimReward(`monster:${game.mode}:${activityId}`, profile.settings.rewards.monster, "monster defeat", game);
     unlockAchievements();
     profile.activeGame = null;
+    const durationSeconds = Number.isFinite(game.startedAt)
+      ? Math.max(0, Math.floor((Date.now() - game.startedAt) / 1000))
+      : null;
+    reportLearningActivity("quiz_completed", { score: game.correctCount, durationSeconds });
+    reportLearningActivity(game.mode === "basa" ? "reading_completed" : "math_completed", { durationSeconds });
+    reportLearningActivity("quest_completed", { durationSeconds, details: { activity_id: activityId } });
   }
 
   function finishDefeat() {
     if (game) {
+      playSfx("defeat");
       currentProfile().activeGame = null;
     }
   }
 
   function continueVictory() {
+    playSfx("complete");
     screen = "completion";
     const mode = game?.mode;
     game = null;
@@ -1856,7 +1515,7 @@
 
   function generateMathQuestion(category, index) {
     const difficulty = currentProfile().profile.difficulty;
-    const scale = difficulty === "easy" ? 10 : difficulty === "medium" ? 30 : 80;
+    const scale = difficulty === "easy" ? 10 : difficulty === "hard" ? 30 : 80;
     const id = `math-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${index}`;
     let prompt;
     let answer;
@@ -1870,7 +1529,7 @@
       const a = rand(scale, scale * 2), b = rand(1, a);
       prompt = `${a} − ${b} = ?`; answer = a - b; display = String(answer); distractors = [answer + 2, Math.max(0, answer - 3), answer + 10]; explanation = `${a} − ${b} = ${answer}.`;
     } else if (category === "Multiplication") {
-      const max = difficulty === "easy" ? 12 : difficulty === "medium" ? 25 : 50;
+      const max = difficulty === "easy" ? 12 : difficulty === "hard" ? 25 : 50;
       const a = rand(2, max), b = rand(2, difficulty === "easy" ? 12 : 20);
       prompt = `${a} × ${b} = ?`; answer = a * b; display = String(answer); distractors = [answer + a, answer - b, a + b]; explanation = `${a} × ${b} = ${answer}.`;
     } else if (category === "Division") {
@@ -1987,23 +1646,63 @@
 
   let selectedAvatarForForm = AVATARS[0];
 
+  document.addEventListener("pointerdown", unlockAudio, { once: true });
+  document.addEventListener("keydown", unlockAudio, { once: true });
+
   document.addEventListener("click", (event) => {
     const target = event.target.closest("[data-action]");
     if (!target) return;
     unlockAudio();
     const action = target.dataset.action;
-    if (action.startsWith("learning-")) { handleLearningAction(action, target); return; }
+    if (action === "toggle-sound") {
+      const profile = currentProfile();
+      if (!profile) return;
+      profile.settings.audioMuted = !profile.settings.audioMuted;
+      save();
+      applyAudioVolumes();
+      if (!profile.settings.audioMuted) playSfx("select");
+      return;
+    }
+    if (!["select-choice", "submit-answer", "next-question", "start-basa", "start-math", "retry", "continue-victory"].includes(action)) {
+      playSfx("select");
+    }
     if (action === "home" || action === "opening") go("opening");
     else if (action === "entry") go("entry");
     else if (action === "new-profile") { selectedAvatarForForm = AVATARS[0]; go("create-profile"); }
     else if (action === "avatar") { selectedAvatarForForm = target.dataset.avatar; render(); }
     else if (action === "guest") enterGuest();
     else if (action === "select-profile") selectProfile(target.dataset.id);
+    else if (action === "grade-select") go("grade-select");
+    else if (action === "select-grade") {
+      currentProfile().profile.grade = target.dataset.grade;
+      save();
+      go("grade-dashboard");
+    }
+    else if (action === "grade-dashboard") go("grade-dashboard");
+    else if (action === "curriculum-mode") {
+      pendingMode = target.dataset.mode || pendingMode;
+      go("curriculum-mode");
+    }
+    else if (action === "curriculum-difficulty") {
+      currentProfile().profile.curriculumDifficulty = target.dataset.difficulty;
+      save();
+      go("curriculum-topics");
+    }
+    else if (action === "curriculum-topics") go("curriculum-topics");
+    else if (action === "open-reviewer") {
+      selectedCurriculumTopic = target.dataset.topic;
+      go("reviewer");
+    }
+    else if (action === "start-curriculum-quiz") startCurriculumQuiz();
+    else if (action === "curriculum-choice") selectCurriculumChoice(target.dataset.id);
+    else if (action === "curriculum-submit") submitCurriculumAnswer();
+    else if (action === "curriculum-next") nextCurriculumQuestion();
+    else if (action === "retry-curriculum") startCurriculumQuiz();
     else if (action === "resume" || action === "menu") go(currentProfile() ? "menu" : "opening");
     else if (action === "resume-battle") { if (game) go("battle"); else go("mode-select"); }
     else if (action === "quest") { questChoice = ""; go("quest"); }
     else if (action === "quest-choice") { questChoice = target.dataset.choice; render(); }
-    else if (action === "quest-continue") { currentProfile().completedQuests = [...new Set([...currentProfile().completedQuests, "quest:moonlit-classroom"] )]; save(); go("mode-select"); }
+    else if (action === "quest-continue") { currentProfile().completedQuests = [...new Set([...currentProfile().completedQuests, "quest:moonlit-classroom"] )]; reportLearningActivity("quest_completed", { mode: null, details: { activity_id: "moonlit-classroom" } }); save(); go("mode-select"); }
     else if (action === "mode-select") go("mode-select");
     else if (action === "choose-mode") { pendingMode = target.dataset.mode; go("difficulty"); }
     else if (action === "set-difficulty") {
@@ -2034,27 +1733,24 @@
     else if (action === "reset") resetProgress();
   });
 
+  document.addEventListener("input", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !["masterVolume", "effectsVolume", "musicVolume"].includes(input.name)) return;
+    const output = document.getElementById(`${input.name}-value`);
+    if (output) output.value = `${Math.round(Number(input.value) * 100)}%`;
+    if (input.closest("[data-audio-controls]")) saveMenuAudioPreference(input);
+  });
+
+  document.addEventListener("change", (event) => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.hasAttribute("data-audio-preference")) saveMenuAudioPreference(input);
+  });
+
   document.addEventListener("submit", (event) => {
     event.preventDefault();
     if (event.target.id === "profile-form") createProfile(event.target);
     else if (event.target.id === "profile-preferences-form") savePreferences(event.target);
     else if (event.target.id === "settings-form") saveSettings(event.target);
-  });
-
-  document.addEventListener("input", (event) => {
-    const form = event.target.form;
-    if (form?.id !== "settings-form" || !event.target.matches("[data-audio-setting]")) return;
-    const output = document.getElementById(`${event.target.name}-value`);
-    if (output) output.value = `${event.target.value}%`;
-    readAudioSettings(form);
-  });
-
-  document.addEventListener("change", (event) => {
-    const form = event.target.form;
-    if (form?.id !== "settings-form" || !event.target.matches("[data-audio-setting]")) return;
-    unlockAudio();
-    readAudioSettings(form);
-    save();
   });
 
   function enterGuest() {
@@ -2092,8 +1788,6 @@
   function savePreferences(form) {
     const data = new FormData(form);
     currentProfile().profile.grade = String(data.get("grade"));
-    const preferenceGrade = Number(currentProfile().profile.grade.match(/\d+/)?.[0]);
-    if (learningCatalog().grades.includes(preferenceGrade)) currentProfile().learning.selectedGrade = preferenceGrade;
     currentProfile().profile.difficulty = String(data.get("difficulty"));
     save();
     showToast("Profile preferences saved.");
@@ -2104,6 +1798,7 @@
     const data = new FormData(form);
     const p = currentProfile();
     const numberField = (name, min, max) => Math.min(max, Math.max(min, Math.floor(Number(data.get(name)) || 0)));
+    const volumeFieldValue = (name, fallback) => clampVolume(Number(data.get(name)), fallback);
     p.settings.rewards = {
       reading: numberField("reading", 0, 1000),
       basaCorrect: numberField("basaCorrect", 0, 1000),
@@ -2116,14 +1811,32 @@
     p.settings.streakBonus = numberField("streakBonus", 0, 500);
     p.settings.animations = data.has("animations");
     p.settings.reducedMotion = data.has("reducedMotion");
-    p.settings.celebrationEffects = data.has("celebrationEffects");
-    p.settings.confetti = data.has("confetti");
-    p.settings.screenEffects = data.has("screenEffects");
     p.settings.largeText = data.has("largeText");
-    readAudioSettings(form);
+    p.settings.soundEffects = data.has("soundEffects");
+    p.settings.backgroundMusic = data.has("backgroundMusic");
+    p.settings.masterVolume = volumeFieldValue("masterVolume", DEFAULT_SETTINGS.masterVolume);
+    p.settings.effectsVolume = volumeFieldValue("effectsVolume", DEFAULT_SETTINGS.effectsVolume);
+    p.settings.musicVolume = volumeFieldValue("musicVolume", DEFAULT_SETTINGS.musicVolume);
     save();
+    applyAudioVolumes();
+    syncMusic(screen);
     showToast("Settings saved and applied.");
     render();
+  }
+
+  function saveMenuAudioPreference(input) {
+    const profile = currentProfile();
+    if (!profile) return;
+    if (input.name === "soundEffects" || input.name === "backgroundMusic") {
+      profile.settings[input.name] = input.checked;
+    } else if (["masterVolume", "effectsVolume", "musicVolume"].includes(input.name)) {
+      profile.settings[input.name] = clampVolume(Number(input.value), DEFAULT_SETTINGS[input.name]);
+    } else {
+      return;
+    }
+    save();
+    applyAudioVolumes();
+    syncMusic(screen);
   }
 
   function resetProgress() {
